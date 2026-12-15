@@ -1,14 +1,20 @@
 export interface Certificate {
   certId: string;
-  studentName: string;
-  courseName: string;
-  ipfsHash: string;
-  issueDate: number;
+  documentHash: string;
+  issuer: string;
+  issuedAt: number;
   isRevoked: boolean;
+  revokeReasonCode: number;
+  replacesCertId: string;
   exists: boolean;
 }
 
-export type VerificationStatus = "valid" | "revoked" | "not_found";
+export type VerificationStatus =
+  | "valid"
+  | "revoked"
+  | "hash_mismatch"
+  | "not_found"
+  | "rpc_error";
 
 export interface CertificateEventLog {
   certId: string;
@@ -17,4 +23,3 @@ export interface CertificateEventLog {
   blockNumber: number;
   timestamp?: number;
 }
-
