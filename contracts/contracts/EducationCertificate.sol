@@ -22,7 +22,7 @@ contract EducationCertificate is AccessControl {
         bool exists;
     }
 
-    mapping(string => Certificate) private certificates;
+    mapping(string => Certificate) internal certificates;
     mapping(bytes32 => bool) private usedHashes;
 
     uint256 public totalIssued;
@@ -51,7 +51,36 @@ contract EducationCertificate is AccessControl {
     }
 
     // TODO (Member 1 - Bách): Implement issueCertificate(...) and batchIssueCertificates(...)
-    // TODO (Member 2 - Minh Anh): Implement getCertificate(...) and verifyCertificate(...)
+
+    /**
+     * @notice Returns the stored certificate record for a given certId.
+     * @dev Returns a struct with exists == false if the certificate has not been issued.
+     */
+    function getCertificate(string calldata certId) external view returns (Certificate memory) {
+        return certificates[certId];
+    }
+
+    /**
+     * @notice Verifies certificate existence, revocation status, and optional PDF SHA-256 hash.
+     * @return status 0 = NOT_FOUND, 1 = VALID, 2 = REVOKED, 3 = HASH_MISMATCH
+     */
+    function verifyCertificate(
+        string calldata certId,
+        bytes32 candidateHash
+    ) external view returns (uint8) {
+        Certificate storage cert = certificates[certId];
+        if (!cert.exists) {
+            return 0; // NOT_FOUND
+        }
+        if (cert.isRevoked) {
+            return 2; // REVOKED
+        }
+        if (candidateHash != bytes32(0) && cert.documentHash != candidateHash) {
+            return 3; // HASH_MISMATCH
+        }
+        return 1; // VALID
+    }
+
     // TODO (Member 3 - Đài): Implement revokeCertificate(...) and reissuance validation
     // TODO (Member 4 - Đăng): Implement getStats() and verify event emissions / Sepolia deployment
 }
