@@ -1,112 +1,74 @@
 # Team Tasks & Module Division (4 Members)
 
-Each team member owns one vertical module spanning Smart Contract logic, tests, and Frontend integration. Every member must be able to explain, test, and defend their own code during the project presentation.
+Each team member owns one complete vertical slice (Smart Contract + Hardhat Unit Tests + Frontend UI/Integration) and will present and defend their module during grading.
 
 ---
 
-## Member 1 — Bách: Certificate Management (Issuance)
+## Member 1 — Bách: Certificate Management & Batch Issuance
 
 - **Responsibilities**:
-  - Implement `Certificate` struct, `certificates` mapping, and `issueCertificate` in Solidity.
-  - Build the Admin **Issue Certificate** form and validation in the frontend.
-- **Files / Modules**:
-  - `contracts/contracts/EducationCertificate.sol` (`Certificate` struct, `issueCertificate`)
-  - `contracts/test/` (issuance unit tests)
-  - `frontend/src/pages/AdminPage.tsx` (issue form)
-  - `frontend/src/components/IssueCertificateForm.tsx` (if extracted)
-  - `frontend/src/services/contractService.ts` (`issueCertificate` tx helper)
-- **Expected Implementation**:
-  - Validate non-empty `certId`, `studentName`, `courseName` and unique `certId`.
-  - Record `block.timestamp` as `issueDate`.
-  - Frontend form with loading state, transaction confirmation, and error handling.
-- **Test Cases**:
-  - Admin can issue a valid certificate and read back exact fields.
-  - Non-admin cannot issue a certificate (reverts).
-  - Duplicate `certId` reverts.
-  - Empty `certId` / `studentName` / `courseName` reverts.
-- **Presentation Knowledge**:
-  - How Solidity `struct` and `mapping` storage work.
-  - Why `block.timestamp` is used for `issueDate`.
-  - How Ethers.js sends a state-changing transaction through MetaMask and waits for `tx.wait()`.
+  - Implement `issueCertificate` and `batchIssueCertificates` in `EducationCertificate.sol`.
+  - Write unit tests for single issuance, CSV batch issuance, duplicate `certId`/`documentHash` rejection, and gas comparison (`1` tx vs batch of `5/10/20`).
+  - Build client-side PDF+QR generation (`pdf-lib`, `qrcode`), CSV import/preview, and single/batch issue forms on `AdminPage`.
+- **Files**:
+  - `contracts/contracts/EducationCertificate.sol`
+  - `contracts/test/` (issuance & batch gas tests)
+  - `frontend/src/pages/AdminPage.tsx` & `frontend/src/utils/pdfGenerator.ts`
+  - `frontend/src/services/contractService.ts` (`issueCertificate`, `batchIssueCertificates`)
+- **Presentation Focus**:
+  - How `mapping(string => Certificate)` and `usedHashes` prevent duplicates.
+  - Why batch issuance saves transaction overhead and how gas scales per item.
+  - Why PDF + QR + SHA-256 are generated before signing on-chain.
 
 ---
 
-## Member 2 — Minh Anh: Certificate Verification (Lookup & Detail)
+## Member 2 — Minh Anh: Two-Layer Verification & Certificate Detail
 
 - **Responsibilities**:
-  - Implement `getCertificate` and `verifyCertificate` in Solidity.
-  - Build the public **Verify** page and **Certificate Detail** view in the frontend.
-- **Files / Modules**:
-  - `contracts/contracts/EducationCertificate.sol` (`getCertificate`, `verifyCertificate`)
-  - `contracts/test/` (lookup and verification tests)
-  - `frontend/src/pages/VerifyPage.tsx`
-  - `frontend/src/pages/CertificateDetailPage.tsx`
-  - `frontend/src/services/contractService.ts` (`getCertificate`, `verifyCertificate`)
-- **Expected Implementation**:
-  - Clearly distinguish **Valid**, **Revoked**, and **Not Found** states.
-  - Format `issueDate` (Unix seconds) into a readable date in `frontend/src/utils/`.
-  - Allow sharing or navigating directly to `/certificate/:certId`.
-- **Test Cases**:
-  - `verifyCertificate` returns `true` for a valid certificate.
-  - `verifyCertificate` returns `false` for a nonexistent certificate.
-  - `verifyCertificate` returns `false` for a revoked certificate.
-  - `getCertificate` returns accurate fields for existing certificates and handles nonexistent IDs cleanly.
-- **Presentation Knowledge**:
-  - Difference between `view` (read-only, no gas) calls and state-changing transactions.
-  - Why existence (`exists`) and validity (`exists && !isRevoked`) are separate concepts.
+  - Implement `getCertificate` and `verifyCertificate` (status codes `0..3`) in `EducationCertificate.sol`.
+  - Write unit tests covering `NOT_FOUND (0)`, `VALID (1)`, `REVOKED (2)`, `HASH_MISMATCH (3)`.
+  - Build public `VerifyPage` (QR/ID lookup + drag-and-drop PDF SHA-256 check via Web Crypto API), `CertificateDetailPage`, and verification report PDF export.
+- **Files**:
+  - `contracts/contracts/EducationCertificate.sol`
+  - `contracts/test/` (verification tests)
+  - `frontend/src/pages/VerifyPage.tsx`, `frontend/src/pages/CertificateDetailPage.tsx`
+  - `frontend/src/utils/hashUtils.ts`, `frontend/src/services/contractService.ts` (`getCertificate`, `verifyCertificate`)
+- **Presentation Focus**:
+  - Why `view` functions cost 0 gas for verifiers and require no MetaMask wallet.
+  - Difference between Layer 1 (on-chain status) and Layer 2 (SHA-256 PDF integrity).
+  - How tampering 1 byte in a PDF changes SHA-256 and triggers `HASH_MISMATCH`.
 
 ---
 
-## Member 3 — Đài: Access Control and Revocation
+## Member 3 — Đài: Access Control, Revocation & Reissuance
 
 - **Responsibilities**:
-  - Implement `admin`, `onlyAdmin` modifier, `revokeCertificate`, and `transferAdmin` in Solidity.
-  - Build wallet admin-check UI, **Revoke Certificate** action, and **Transfer Admin** control on the Admin page.
-- **Files / Modules**:
-  - `contracts/contracts/EducationCertificate.sol` (`admin`, `onlyAdmin`, `revokeCertificate`, `transferAdmin`)
-  - `contracts/test/` (access control and revocation tests)
-  - `frontend/src/hooks/useWallet.ts`
-  - `frontend/src/pages/AdminPage.tsx` (admin guard, revoke & transfer controls)
-  - `frontend/src/services/contractService.ts` (`revokeCertificate`, `transferAdmin`, `getAdmin`)
-- **Expected Implementation**:
-  - Constructor sets `admin = msg.sender`.
-  - `revokeCertificate` checks existence and `!isRevoked`.
-  - `transferAdmin` rejects `address(0)`.
-  - Frontend detects connected wallet and warns if connected wallet is not `admin`.
-- **Test Cases**:
-  - Deployer is initial `admin`.
-  - Admin can revoke an active certificate.
-  - Revoking a nonexistent or already-revoked certificate reverts.
-  - Non-admin cannot revoke or transfer admin.
-  - `transferAdmin(address(0))` reverts; valid transfer updates `admin` and revokes old admin's privileges.
-- **Presentation Knowledge**:
-  - How `msg.sender` and Solidity modifiers (`onlyAdmin`) enforce on-chain authorization.
-  - Why frontend checks are for UX only, while real security lives in the smart contract.
+  - Configure OpenZeppelin `AccessControl` (`DEFAULT_ADMIN_ROLE`, `ISSUER_ROLE`), `revokeCertificate(certId, reasonCode)`, and `replacesCertId` validation in `EducationCertificate.sol`.
+  - Write unit tests for unauthorized calls, `grantRole`/`revokeRole`, revocation rules, `reasonCode` validation, and reissuance linkage.
+  - Build Admin role management UI, Revoke form (with reason codes 1–4), and Reissue flow on `AdminPage`.
+- **Files**:
+  - `contracts/contracts/EducationCertificate.sol`
+  - `contracts/test/` (access control, revocation & reissue tests)
+  - `frontend/src/hooks/useWallet.ts`, `frontend/src/pages/AdminPage.tsx`
+  - `frontend/src/services/contractService.ts` (`revokeCertificate`, `grantIssuerRole`, `revokeIssuerRole`)
+- **Presentation Focus**:
+  - How `AccessControl` enforces security on-chain (`msg.sender`), not just hiding buttons in UI.
+  - Why revoked certificates are never deleted, and why reissuing creates a linked new record (`replacesCertId`).
 
 ---
 
-## Member 4 — Đăng: Events, History, and DApp Integration
+## Member 4 — Đăng: Events, Dashboard, Web3 Integration & Sepolia Deployment
 
 - **Responsibilities**:
-  - Define and emit `CertificateIssued`, `CertificateRevoked`, and `AdminTransferred` events.
-  - Build wallet/network connection service, Hardhat Ignition deployment script, and event log history in the frontend.
-- **Files / Modules**:
-  - `contracts/contracts/EducationCertificate.sol` (events)
-  - `contracts/ignition/modules/` (deployment module)
-  - `contracts/test/` (event emission tests)
-  - `frontend/src/services/walletService.ts`
-  - `frontend/src/services/contractService.ts` (event log queries)
-  - `frontend/src/components/Navbar.tsx` & certificate history table
-- **Expected Implementation**:
-  - Query `CertificateIssued` and `CertificateRevoked` logs using Ethers.js `queryFilter`.
-  - Display transaction hash and block/timestamp info where available.
-  - Handle MetaMask account/network changes (`accountsChanged`, `chainChanged`).
-- **Test Cases**:
-  - `CertificateIssued` event is emitted with expected arguments on issuance.
-  - `CertificateRevoked` event is emitted on revocation.
-  - `AdminTransferred` event is emitted on admin transfer.
-  - Deployment module deploys cleanly to Hardhat local network.
-- **Presentation Knowledge**:
-  - How Solidity events and logs work on the EVM (why logs are cheaper than storage).
-  - How `BrowserProvider`, `Contract`, and `queryFilter` work in Ethers.js v6.
-
+  - Define and emit `CertificateIssued` / `CertificateRevoked` events and implement `getStats()` in `EducationCertificate.sol`.
+  - Write event & stats tests and deploy to Hardhat Local + **Sepolia Testnet** via Hardhat Ignition.
+  - Complete `walletService.ts` (MetaMask, network switching, `accountsChanged`/`chainChanged`), `Navbar.tsx`, `queryFilter` event history table, and on-chain stats dashboard.
+- **Files**:
+  - `contracts/contracts/EducationCertificate.sol`, `contracts/ignition/modules/EducationCertificate.ts`
+  - `contracts/test/` (events & stats tests)
+  - `frontend/src/services/walletService.ts`, `frontend/src/services/contractService.ts` (`getStats`, `getCertificateHistory`)
+  - `frontend/src/components/Navbar.tsx`, `frontend/src/pages/HomePage.tsx` (or Dashboard section)
+- **Presentation Focus**:
+  - Why Solidity events are used for audit history (cheaper than storing arrays of logs).
+  - How Ethers.js `BrowserProvider`, `JsonRpcProvider`, and `queryFilter` work.
+  - Live demo & Sepolia Etherscan transaction verification.
