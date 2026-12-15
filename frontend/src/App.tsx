@@ -14,6 +14,7 @@ function App() {
           <Routes>
             <Route path="/" element={<HomePage />} />
             <Route path="/verify" element={<VerifyPage />} />
+            <Route path="/verify/:certId" element={<VerifyPage />} />
             <Route path="/admin" element={<AdminPage />} />
             <Route path="/certificate/:certId" element={<CertificateDetailPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
