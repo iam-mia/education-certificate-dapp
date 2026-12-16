@@ -19,6 +19,7 @@ import type {
 export const CONTRACT_ADDRESS = import.meta.env.VITE_CONTRACT_ADDRESS ?? "";
 export const DEFAULT_RPC_URL =
   import.meta.env.VITE_RPC_URL ?? "http://127.0.0.1:8545";
+export const EXPECTED_CHAIN_ID = Number(import.meta.env.VITE_CHAIN_ID ?? "31337");
 
 /**
  * Human-readable ABI for EducationCertificate.
@@ -27,10 +28,13 @@ export const CONTRACT_ABI: InterfaceAbi = [
   "function ISSUER_ROLE() view returns (bytes32)",
   "function DEFAULT_ADMIN_ROLE() view returns (bytes32)",
   "function hasRole(bytes32 role, address account) view returns (bool)",
+  "function grantRole(bytes32 role, address account)",
+  "function revokeRole(bytes32 role, address account)",
   "function totalIssued() view returns (uint256)",
   "function totalRevoked() view returns (uint256)",
   "function getCertificate(string certId) view returns (tuple(string certId, bytes32 documentHash, address issuer, uint64 issuedAt, bool isRevoked, uint8 revokeReasonCode, string replacesCertId, bool exists))",
   "function verifyCertificate(string certId, bytes32 candidateHash) view returns (uint8)",
+  "function revokeCertificate(string certId, uint8 reasonCode)",
   "event CertificateIssued(string indexed certIdHash, string certId, bytes32 indexed documentHash, address indexed issuer, uint64 issuedAt, string replacesCertId)",
   "event CertificateRevoked(string indexed certIdHash, string certId, uint8 reasonCode, address indexed revokedBy, uint64 revokedAt)",
 ];
@@ -158,11 +162,26 @@ export async function verifyCertificateTwoLayer(
   }
 }
 
-/**
- * TODO (Member 3 - Đài): Read contract role / revoke certificate.
- */
-export async function getAdminAddress(_provider: Provider): Promise<string> {
-  throw new Error("Not implemented yet. See docs/TEAM_TASKS.md (Member 3).");
+export interface WalletRoles {
+  isAdmin: boolean;
+  isIssuer: boolean;
+}
+
+export async function getWalletRoles(
+  provider: Provider,
+  address: string
+): Promise<WalletRoles> {
+  const contract = getCertificateContract(provider);
+  const [adminRole, issuerRole] = await Promise.all([
+    contract.DEFAULT_ADMIN_ROLE() as Promise<string>,
+    contract.ISSUER_ROLE() as Promise<string>,
+  ]);
+  const [isAdmin, isIssuer] = await Promise.all([
+    contract.hasRole(adminRole, address) as Promise<boolean>,
+    contract.hasRole(issuerRole, address) as Promise<boolean>,
+  ]);
+
+  return { isAdmin, isIssuer };
 }
 
 /**
@@ -177,15 +196,31 @@ export async function issueCertificate(
   throw new Error("Not implemented yet. See docs/TEAM_TASKS.md (Member 1).");
 }
 
-/**
- * TODO (Member 3 - Đài): Revoke an existing certificate (requires admin or original issuer signer).
- */
 export async function revokeCertificate(
-  _signer: Signer,
-  _certId: string,
-  _reasonCode: number
+  signer: Signer,
+  certId: string,
+  reasonCode: number
 ): Promise<string> {
-  throw new Error("Not implemented yet. See docs/TEAM_TASKS.md (Member 3).");
+  const contract = getCertificateContract(signer);
+  const transaction = await contract.revokeCertificate(certId, reasonCode);
+  await transaction.wait();
+  return transaction.hash;
+}
+
+export async function grantIssuerRole(signer: Signer, account: string): Promise<string> {
+  const contract = getCertificateContract(signer);
+  const issuerRole = await contract.ISSUER_ROLE();
+  const transaction = await contract.grantRole(issuerRole, account);
+  await transaction.wait();
+  return transaction.hash;
+}
+
+export async function revokeIssuerRole(signer: Signer, account: string): Promise<string> {
+  const contract = getCertificateContract(signer);
+  const issuerRole = await contract.ISSUER_ROLE();
+  const transaction = await contract.revokeRole(issuerRole, account);
+  await transaction.wait();
+  return transaction.hash;
 }
 
 /**
