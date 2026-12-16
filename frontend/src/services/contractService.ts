@@ -9,6 +9,8 @@ import {
 import type {
   Certificate,
   CertificateEventLog,
+  CertificateStats,
+  PaginatedCertificateHistory,
   VerificationStatus,
 } from "../types/certificate";
 
@@ -29,6 +31,7 @@ export const CONTRACT_ABI: InterfaceAbi = [
   "function hasRole(bytes32 role, address account) view returns (bool)",
   "function totalIssued() view returns (uint256)",
   "function totalRevoked() view returns (uint256)",
+  "function getStats() view returns (uint256 issued, uint256 revoked, uint256 active)",
   "function getCertificate(string certId) view returns (tuple(string certId, bytes32 documentHash, address issuer, uint64 issuedAt, bool isRevoked, uint8 revokeReasonCode, string replacesCertId, bool exists))",
   "function verifyCertificate(string certId, bytes32 candidateHash) view returns (uint8)",
   "event CertificateIssued(string indexed certIdHash, string certId, bytes32 indexed documentHash, address indexed issuer, uint64 issuedAt, string replacesCertId)",
@@ -189,10 +192,100 @@ export async function revokeCertificate(
 }
 
 /**
- * TODO (Member 4 - Đăng): Query CertificateIssued and CertificateRevoked event logs.
+ * Reads aggregated certificate counters (issued, revoked, active) from the smart contract.
+ */
+export async function getStats(provider?: Provider): Promise<CertificateStats> {
+  const activeProvider = provider ?? getReadProvider();
+  const contract = getCertificateContract(activeProvider);
+  const [issued, revoked, active] = await contract.getStats();
+
+  return {
+    issued: Number(issued),
+    revoked: Number(revoked),
+    active: Number(active),
+  };
+}
+
+export interface CertificateHistoryQueryOptions {
+  page?: number;
+  pageSize?: number;
+  fromBlock?: number;
+  toBlock?: number | "latest";
+}
+
+const DEFAULT_START_BLOCK = (() => {
+  const parsed = Number(import.meta.env.VITE_START_BLOCK ?? 0);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
+})();
+
+/**
+ * Queries CertificateIssued and CertificateRevoked event logs via Ethers.js queryFilter,
+ * sorts them newest-first, and returns a paginated result.
  */
 export async function getCertificateHistory(
-  _provider: Provider
-): Promise<CertificateEventLog[]> {
-  throw new Error("Not implemented yet. See docs/TEAM_TASKS.md (Member 4).");
+  provider?: Provider,
+  options: CertificateHistoryQueryOptions = {}
+): Promise<PaginatedCertificateHistory> {
+  const activeProvider = provider ?? getReadProvider();
+  const contract = getCertificateContract(activeProvider);
+
+  const fromBlock = options.fromBlock ?? DEFAULT_START_BLOCK;
+  const toBlock = options.toBlock ?? "latest";
+  const pageSize = Math.max(1, options.pageSize ?? 10);
+
+  const [issuedLogs, revokedLogs] = await Promise.all([
+    contract.queryFilter(contract.filters.CertificateIssued(), fromBlock, toBlock),
+    contract.queryFilter(contract.filters.CertificateRevoked(), fromBlock, toBlock),
+  ]);
+
+  const events: CertificateEventLog[] = [];
+
+  for (const log of issuedLogs) {
+    if (!("args" in log)) continue;
+    events.push({
+      certId: String(log.args.certId),
+      eventName: "CertificateIssued",
+      transactionHash: log.transactionHash,
+      blockNumber: log.blockNumber,
+      logIndex: log.index,
+      timestamp: Number(log.args.issuedAt),
+      actor: String(log.args.issuer),
+      documentHash: String(log.args.documentHash),
+      replacesCertId: String(log.args.replacesCertId ?? ""),
+    });
+  }
+
+  for (const log of revokedLogs) {
+    if (!("args" in log)) continue;
+    events.push({
+      certId: String(log.args.certId),
+      eventName: "CertificateRevoked",
+      transactionHash: log.transactionHash,
+      blockNumber: log.blockNumber,
+      logIndex: log.index,
+      timestamp: Number(log.args.revokedAt),
+      actor: String(log.args.revokedBy),
+      reasonCode: Number(log.args.reasonCode),
+    });
+  }
+
+  events.sort((a, b) => {
+    if (b.blockNumber !== a.blockNumber) {
+      return b.blockNumber - a.blockNumber;
+    }
+    return (b.logIndex ?? 0) - (a.logIndex ?? 0);
+  });
+
+  const totalItems = events.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const page = Math.min(Math.max(1, options.page ?? 1), totalPages);
+  const startIndex = (page - 1) * pageSize;
+
+  return {
+    items: events.slice(startIndex, startIndex + pageSize),
+    page,
+    pageSize,
+    totalItems,
+    totalPages,
+  };
 }

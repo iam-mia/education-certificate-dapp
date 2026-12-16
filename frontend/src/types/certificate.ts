@@ -16,10 +16,29 @@ export type VerificationStatus =
   | "not_found"
   | "rpc_error";
 
+export interface CertificateStats {
+  issued: number;
+  revoked: number;
+  active: number;
+}
+
 export interface CertificateEventLog {
   certId: string;
   eventName: "CertificateIssued" | "CertificateRevoked";
   transactionHash: string;
   blockNumber: number;
+  logIndex?: number;
   timestamp?: number;
+  actor?: string;
+  documentHash?: string;
+  reasonCode?: number;
+  replacesCertId?: string;
+}
+
+export interface PaginatedCertificateHistory {
+  items: CertificateEventLog[];
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  totalPages: number;
 }
