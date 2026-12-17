@@ -81,6 +81,38 @@ contract EducationCertificate is AccessControl {
         return 1; // VALID
     }
 
-    // TODO (Member 3 - Đài): Implement revokeCertificate(...) and reissuance validation
+    function revokeCertificate(string calldata certId, uint8 reasonCode) external {
+        Certificate storage cert = certificates[certId];
+
+        require(cert.exists, "Certificate not found");
+        require(!cert.isRevoked, "Certificate already revoked");
+        require(reasonCode >= 1 && reasonCode <= 4, "Invalid reason code");
+        require(
+            hasRole(DEFAULT_ADMIN_ROLE, msg.sender)
+                || (cert.issuer == msg.sender && hasRole(ISSUER_ROLE, msg.sender)),
+            "Not authorized to revoke"
+        );
+
+        cert.isRevoked = true;
+        cert.revokeReasonCode = reasonCode;
+        totalRevoked += 1;
+
+        emit CertificateRevoked(
+            certId,
+            certId,
+            reasonCode,
+            msg.sender,
+            uint64(block.timestamp)
+        );
+    }
+
+    function _validateReplacesCertId(string calldata replacesCertId) internal view {
+        if (bytes(replacesCertId).length == 0) {
+            return;
+        }
+
+        require(certificates[replacesCertId].exists, "Replaced certificate not found");
+        require(certificates[replacesCertId].isRevoked, "Replaced certificate not revoked");
+    }
     // TODO (Member 4 - Đăng): Implement getStats() and verify event emissions / Sepolia deployment
 }
