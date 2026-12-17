@@ -29,4 +29,8 @@ contract EducationCertificateHarness is EducationCertificate {
             exists: true
         });
     }
+
+    function validateReplacesCertIdForTest(string calldata replacesCertId) external view {
+        _validateReplacesCertId(replacesCertId);
+    }
 }
