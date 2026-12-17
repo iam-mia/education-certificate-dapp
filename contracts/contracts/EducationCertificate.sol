@@ -114,5 +114,14 @@ contract EducationCertificate is AccessControl {
         require(certificates[replacesCertId].exists, "Replaced certificate not found");
         require(certificates[replacesCertId].isRevoked, "Replaced certificate not revoked");
     }
-    // TODO (Member 4 - Đăng): Implement getStats() and verify event emissions / Sepolia deployment
+
+    /**
+     * @notice Returns aggregated certificate statistics on-chain.
+     * @return issued Total number of certificates ever issued.
+     * @return revoked Total number of certificates revoked.
+     * @return active Currently active certificates (issued - revoked).
+     */
+    function getStats() external view returns (uint256 issued, uint256 revoked, uint256 active) {
+        return (totalIssued, totalRevoked, totalIssued - totalRevoked);
+    }
 }

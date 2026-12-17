@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { CertificateDashboard } from "../components/CertificateDashboard";
 
 export function HomePage() {
   return (
@@ -20,6 +21,8 @@ export function HomePage() {
           </div>
         </div>
       </div>
+
+      <CertificateDashboard />
 
       <div className="row g-4">
         <div className="col-md-4">
