@@ -13,6 +13,9 @@ import type {
   PaginatedCertificateHistory,
   VerificationStatus,
 } from "../types/certificate";
+import { EXPECTED_CHAIN_ID } from "./walletService";
+
+export { EXPECTED_CHAIN_ID };
 
 /**
  * Contract address & RPC URL configured via Vite environment variables.
@@ -21,7 +24,6 @@ import type {
 export const CONTRACT_ADDRESS = import.meta.env.VITE_CONTRACT_ADDRESS ?? "";
 export const DEFAULT_RPC_URL =
   import.meta.env.VITE_RPC_URL ?? "http://127.0.0.1:8545";
-export const EXPECTED_CHAIN_ID = Number(import.meta.env.VITE_CHAIN_ID ?? "31337");
 
 export const MAX_BATCH_SIZE = 100;
 

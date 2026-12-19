@@ -7,42 +7,57 @@ import {
 } from "../services/contractService";
 import { formatIssueDate } from "../utils/formatters";
 
+interface LoadedCertificateState {
+  certId: string;
+  result: TwoLayerVerificationResult;
+}
+
 export function CertificateDetailPage() {
   const { certId } = useParams<{ certId: string }>();
-  const [isLoading, setIsLoading] = useState(true);
-  const [result, setResult] = useState<TwoLayerVerificationResult | null>(null);
+  const [loaded, setLoaded] = useState<LoadedCertificateState | null>(null);
 
   useEffect(() => {
     if (!certId) {
-      setIsLoading(false);
       return;
     }
 
     let cancelled = false;
-    setIsLoading(true);
 
-    void verifyCertificateTwoLayer(certId).then((res) => {
+    const loadCertificate = async () => {
+      const res = await verifyCertificateTwoLayer(certId);
       if (!cancelled) {
-        setResult(res);
-        setIsLoading(false);
+        setLoaded({ certId, result: res });
       }
-    });
+    };
+
+    void loadCertificate();
 
     return () => {
       cancelled = true;
     };
   }, [certId]);
 
+  const isLoading = Boolean(certId) && loaded?.certId !== certId;
+  const result = certId && loaded?.certId === certId ? loaded.result : null;
   const cert = result?.certificate ?? null;
 
   return (
     <div className="py-4">
       <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
         <h2 className="mb-0">Certificate Detail</h2>
-        <div className="d-flex gap-2">
+        <div className="d-flex gap-2 d-print-none">
+          {cert && (
+            <button
+              type="button"
+              className="btn btn-outline-secondary btn-sm"
+              onClick={() => window.print()}
+            >
+              Print / Save Report
+            </button>
+          )}
           {certId && (
             <Link
-              to={`/verify/${certId}`}
+              to={`/verify/${encodeURIComponent(certId)}`}
               className="btn btn-primary btn-sm"
             >
               Verify PDF Integrity
@@ -114,7 +129,7 @@ export function CertificateDetailPage() {
               <dt className="col-sm-3">Replaces Certificate</dt>
               <dd className="col-sm-9">
                 {cert.replacesCertId ? (
-                  <Link to={`/certificate/${cert.replacesCertId}`}>
+                  <Link to={`/certificate/${encodeURIComponent(cert.replacesCertId)}`}>
                     <code>{cert.replacesCertId}</code>
                   </Link>
                 ) : (

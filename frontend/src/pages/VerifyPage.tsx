@@ -44,11 +44,20 @@ const STATUS_BADGES: Record<
 export function VerifyPage() {
   const { certId: routeCertId } = useParams<{ certId?: string }>();
   const [certId, setCertId] = useState(routeCertId ?? "");
+  const [prevRouteCertId, setPrevRouteCertId] = useState(routeCertId);
   const [pdfFileName, setPdfFileName] = useState<string | null>(null);
   const [computedHash, setComputedHash] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(Boolean(routeCertId));
   const [fileError, setFileError] = useState<string | null>(null);
   const [result, setResult] = useState<TwoLayerVerificationResult | null>(null);
+
+  if (routeCertId !== prevRouteCertId) {
+    setPrevRouteCertId(routeCertId);
+    if (routeCertId) {
+      setCertId(routeCertId);
+      setIsLoading(true);
+    }
+  }
 
   const runVerification = useCallback(
     async (targetId: string, candidateHash?: string) => {
@@ -64,11 +73,26 @@ export function VerifyPage() {
   );
 
   useEffect(() => {
-    if (routeCertId) {
-      setCertId(routeCertId);
-      void runVerification(routeCertId, computedHash ?? undefined);
+    if (!routeCertId) {
+      return;
     }
-  }, [routeCertId, computedHash, runVerification]);
+
+    let cancelled = false;
+
+    const loadInitial = async () => {
+      const res = await verifyCertificateTwoLayer(routeCertId);
+      if (!cancelled) {
+        setResult(res);
+        setIsLoading(false);
+      }
+    };
+
+    void loadInitial();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [routeCertId]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -250,7 +274,7 @@ export function VerifyPage() {
                     <>
                       <dt className="col-sm-3">Replaces Certificate</dt>
                       <dd className="col-sm-9">
-                        <Link to={`/certificate/${result.certificate.replacesCertId}`}>
+                        <Link to={`/certificate/${encodeURIComponent(result.certificate.replacesCertId)}`}>
                           {result.certificate.replacesCertId}
                         </Link>
                       </dd>
@@ -263,7 +287,7 @@ export function VerifyPage() {
                     Contract: <code>{CONTRACT_ADDRESS || "Not configured"}</code>
                   </span>
                   <Link
-                    to={`/certificate/${result.certificate.certId}`}
+                    to={`/certificate/${encodeURIComponent(result.certificate.certId)}`}
                     className="btn btn-sm btn-outline-primary d-print-none"
                   >
                     View Full Detail

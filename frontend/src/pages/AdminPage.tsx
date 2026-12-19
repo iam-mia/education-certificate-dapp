@@ -19,6 +19,8 @@ import {
   generateCertificatePdf,
   type GeneratedCertificatePdf,
 } from "../utils/pdfGenerator";
+import { computeFileSha256 } from "../utils/hashUtils";
+import { getNetworkName } from "../services/walletService";
 
 const REVOKE_REASON_LABELS: Record<number, string> = {
   1: "Sai thông tin",
@@ -265,11 +267,14 @@ export function AdminPage() {
   const wallet = useWallet();
 
   // Single issuance state (Member 1)
+  const [singleIssueMode, setSingleIssueMode] = useState<"generate" | "upload">("generate");
   const [issueCertId, setIssueCertId] = useState("");
   const [issueStudentName, setIssueStudentName] = useState("");
   const [issueCourseName, setIssueCourseName] = useState("");
   const [issueDate, setIssueDate] = useState(getTodayIsoDate);
   const [issueReplacesId, setIssueReplacesId] = useState("");
+  const [uploadedPdfName, setUploadedPdfName] = useState<string | null>(null);
+  const [uploadedPdfHash, setUploadedPdfHash] = useState<string | null>(null);
   const [isIssuing, setIsIssuing] = useState(false);
   const [issueStatusText, setIssueStatusText] = useState<string | null>(null);
   const [generatedSinglePdf, setGeneratedSinglePdf] =
@@ -314,9 +319,10 @@ export function AdminPage() {
   >(null);
 
   const hasConnectedWallet = Boolean(wallet.address);
-  const canIssue = hasConnectedWallet && wallet.isIssuer && !wallet.isCheckingRoles;
-  const canRevoke = hasConnectedWallet && (wallet.isAdmin || wallet.isIssuer);
-  const canManageRoles = hasConnectedWallet && wallet.isAdmin && !wallet.isCheckingRoles;
+  const isReadyOnNetwork = hasConnectedWallet && !wallet.isWrongNetwork && !wallet.isCheckingRoles;
+  const canIssue = isReadyOnNetwork && wallet.isIssuer;
+  const canRevoke = isReadyOnNetwork && (wallet.isAdmin || wallet.isIssuer);
+  const canManageRoles = isReadyOnNetwork && wallet.isAdmin;
 
   const validCsvRows = csvRows.filter((row) => !row.error);
   const errorCsvRows = csvRows.filter((row) => Boolean(row.error));
@@ -386,6 +392,39 @@ export function AdminPage() {
     }
   };
 
+  const handleExistingPdfChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    setIssueFeedback(null);
+    const file = event.target.files?.[0];
+    if (!file) {
+      setUploadedPdfName(null);
+      setUploadedPdfHash(null);
+      return;
+    }
+
+    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      setUploadedPdfName(null);
+      setUploadedPdfHash(null);
+      setIssueFeedback({
+        ok: false,
+        message: "Vui lòng chọn tệp định dạng PDF (.pdf) hợp lệ.",
+      });
+      return;
+    }
+
+    try {
+      setIssueStatusText("Đang tính mã băm SHA-256 của tệp PDF cục bộ...");
+      const hash = await computeFileSha256(file);
+      setUploadedPdfName(file.name);
+      setUploadedPdfHash(hash);
+    } catch (error) {
+      setUploadedPdfName(null);
+      setUploadedPdfHash(null);
+      setIssueFeedback({ ok: false, message: getErrorMessage(error) });
+    } finally {
+      setIssueStatusText(null);
+    }
+  };
+
   const handleIssueSingle = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setIssueFeedback(null);
@@ -395,7 +434,15 @@ export function AdminPage() {
     const trimmedCourse = issueCourseName.trim();
     const trimmedReplaces = issueReplacesId.trim();
 
-    if (!trimmedCertId || !trimmedStudent || !trimmedCourse) {
+    if (!trimmedCertId) {
+      setIssueFeedback({
+        ok: false,
+        message: "Vui lòng nhập Certificate ID.",
+      });
+      return;
+    }
+
+    if (singleIssueMode === "generate" && (!trimmedStudent || !trimmedCourse)) {
       setIssueFeedback({
         ok: false,
         message: "Vui lòng nhập đầy đủ Certificate ID, Tên sinh viên và Khóa học.",
@@ -403,17 +450,31 @@ export function AdminPage() {
       return;
     }
 
+    if (singleIssueMode === "upload" && !uploadedPdfHash) {
+      setIssueFeedback({
+        ok: false,
+        message: "Vui lòng chọn tệp PDF có sẵn để tính mã băm SHA-256 trước khi ký.",
+      });
+      return;
+    }
+
     setIsIssuing(true);
     try {
-      setIssueStatusText("Đang tạo PDF + mã QR và tính SHA-256...");
-      const generated = await generateCertificatePdf({
-        certId: trimmedCertId,
-        studentName: trimmedStudent,
-        courseName: trimmedCourse,
-        issueDate,
-        replacesCertId: trimmedReplaces,
-      });
-      setGeneratedSinglePdf(generated);
+      let documentHash = uploadedPdfHash ?? "";
+      let generated: GeneratedCertificatePdf | null = null;
+
+      if (singleIssueMode === "generate") {
+        setIssueStatusText("Đang tạo PDF + mã QR và tính SHA-256...");
+        generated = await generateCertificatePdf({
+          certId: trimmedCertId,
+          studentName: trimmedStudent,
+          courseName: trimmedCourse,
+          issueDate,
+          replacesCertId: trimmedReplaces,
+        });
+        setGeneratedSinglePdf(generated);
+        documentHash = generated.documentHash;
+      }
 
       setIssueStatusText("Đang chờ xác nhận giao dịch trên MetaMask...");
       const signer = await wallet.getSigner();
@@ -421,17 +482,22 @@ export function AdminPage() {
 
       const txHash = await issueCertificate(
         signer,
-        generated.certId,
-        generated.documentHash,
+        trimmedCertId,
+        documentHash,
         trimmedReplaces
       );
 
-      downloadCertificatePdf(generated);
+      if (generated) {
+        downloadCertificatePdf(generated);
+      }
+
       setIssueFeedback({
         ok: true,
-        message: `Cấp phát thành công văn bằng ${generated.certId} và đã tự động tải PDF (${generated.fileName}).`,
+        message: generated
+          ? `Cấp phát thành công văn bằng ${generated.certId} và đã tự động tải PDF (${generated.fileName}).`
+          : `Cấp phát thành công văn bằng ${trimmedCertId} từ tệp PDF có sẵn (${uploadedPdfName ?? "PDF"}).`,
         txHash,
-        certId: generated.certId,
+        certId: trimmedCertId,
       });
     } catch (error) {
       setIssueFeedback({ ok: false, message: getTransactionErrorMessage(error) });
@@ -656,21 +722,50 @@ export function AdminPage() {
                 {wallet.address ? <code title={wallet.address}>{shorten(wallet.address)}</code> : "Not connected"}
               </p>
               <p className="mb-3">
-                <strong>Chain ID:</strong> {wallet.chainId ?? "—"}
+                <strong>Chain ID:</strong>{" "}
+                {wallet.chainId !== null
+                  ? `${wallet.chainId} (${getNetworkName(wallet.chainId)})`
+                  : "—"}
                 <span className="ms-3"><strong>Vai trò:</strong> {roleBadge}</span>
               </p>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => void wallet.connect()}
-                disabled={!wallet.isMetaMaskInstalled || wallet.isConnecting}
-              >
-                {wallet.isConnecting
-                  ? "Đang kết nối..."
-                  : wallet.isMetaMaskInstalled
-                    ? "Connect MetaMask"
-                    : "Cần cài MetaMask"}
-              </button>
+              <div className="d-flex flex-wrap gap-2">
+                {!wallet.address ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void wallet.connect()}
+                    disabled={!wallet.isMetaMaskInstalled || wallet.isConnecting}
+                  >
+                    {wallet.isConnecting
+                      ? "Đang kết nối..."
+                      : wallet.isMetaMaskInstalled
+                        ? "Connect MetaMask"
+                        : "Cần cài MetaMask"}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-outline-secondary btn-sm"
+                    onClick={() => void wallet.refreshRoles()}
+                    disabled={wallet.isCheckingRoles}
+                  >
+                    {wallet.isCheckingRoles ? "Đang kiểm tra..." : "Làm mới quyền"}
+                  </button>
+                )}
+
+                {wallet.isWrongNetwork && (
+                  <button
+                    type="button"
+                    className="btn btn-warning btn-sm fw-semibold"
+                    onClick={() => void wallet.switchToExpectedNetwork()}
+                    disabled={wallet.isSwitchingNetwork}
+                  >
+                    {wallet.isSwitchingNetwork
+                      ? "Đang chuyển mạng..."
+                      : `Chuyển sang ${getNetworkName(EXPECTED_CHAIN_ID)}`}
+                  </button>
+                )}
+              </div>
               {wallet.error && <p className="text-danger small mt-3 mb-0">{wallet.error}</p>}
             </div>
           </div>
@@ -678,11 +773,37 @@ export function AdminPage() {
 
         <div className="col-lg-6">
           <div className="card h-100">
-            <div className="card-header fw-semibold">Issue Single Certificate (PDF + QR + SHA-256)</div>
+            <div className="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+              <span className="fw-semibold">Issue Single Certificate</span>
+              <div className="btn-group btn-group-sm" role="group" aria-label="Single issuance mode">
+                <button
+                  type="button"
+                  className={`btn ${singleIssueMode === "generate" ? "btn-primary" : "btn-outline-primary"}`}
+                  onClick={() => {
+                    setSingleIssueMode("generate");
+                    setIssueFeedback(null);
+                  }}
+                  disabled={isIssuing}
+                >
+                  Tạo PDF + QR mới
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${singleIssueMode === "upload" ? "btn-primary" : "btn-outline-primary"}`}
+                  onClick={() => {
+                    setSingleIssueMode("upload");
+                    setIssueFeedback(null);
+                  }}
+                  disabled={isIssuing}
+                >
+                  Tải PDF có sẵn
+                </button>
+              </div>
+            </div>
             <div className="card-body">
               <form onSubmit={(event) => void handleIssueSingle(event)}>
                 <div className="row g-2 mb-3">
-                  <div className="col-sm-7">
+                  <div className={singleIssueMode === "generate" ? "col-sm-7" : "col-12"}>
                     <label htmlFor="issue-cert-id" className="form-label">Certificate ID</label>
                     <input
                       id="issue-cert-id"
@@ -695,44 +816,74 @@ export function AdminPage() {
                       required
                     />
                   </div>
-                  <div className="col-sm-5">
-                    <label htmlFor="issue-date" className="form-label">Ngày cấp</label>
+                  {singleIssueMode === "generate" && (
+                    <div className="col-sm-5">
+                      <label htmlFor="issue-date" className="form-label">Ngày cấp</label>
+                      <input
+                        id="issue-date"
+                        type="date"
+                        className="form-control"
+                        value={issueDate}
+                        onChange={(event) => setIssueDate(event.target.value)}
+                        disabled={isIssuing}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {singleIssueMode === "generate" ? (
+                  <>
+                    <div className="mb-3">
+                      <label htmlFor="issue-student-name" className="form-label">Tên sinh viên</label>
+                      <input
+                        id="issue-student-name"
+                        type="text"
+                        className="form-control"
+                        placeholder="Nguyễn Văn A"
+                        value={issueStudentName}
+                        onChange={(event) => setIssueStudentName(event.target.value)}
+                        disabled={isIssuing}
+                        required
+                      />
+                    </div>
+                    <div className="mb-3">
+                      <label htmlFor="issue-course-name" className="form-label">Khóa học / Chương trình</label>
+                      <input
+                        id="issue-course-name"
+                        type="text"
+                        className="form-control"
+                        placeholder="Blockchain Engineering"
+                        value={issueCourseName}
+                        onChange={(event) => setIssueCourseName(event.target.value)}
+                        disabled={isIssuing}
+                        required
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="mb-3">
+                    <label htmlFor="existing-pdf-upload" className="form-label">
+                      Chọn tệp PDF chứng chỉ có sẵn
+                    </label>
                     <input
-                      id="issue-date"
-                      type="date"
+                      id="existing-pdf-upload"
+                      type="file"
+                      accept=".pdf,application/pdf"
                       className="form-control"
-                      value={issueDate}
-                      onChange={(event) => setIssueDate(event.target.value)}
+                      onChange={(event) => void handleExistingPdfChange(event)}
                       disabled={isIssuing}
                     />
+                    {uploadedPdfName && uploadedPdfHash && (
+                      <div className="border rounded p-2 bg-light mt-2 small">
+                        <strong>SHA-256 ({uploadedPdfName}):</strong>
+                        <div className="text-break mt-1">
+                          <code>{uploadedPdfHash}</code>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </div>
-                <div className="mb-3">
-                  <label htmlFor="issue-student-name" className="form-label">Tên sinh viên</label>
-                  <input
-                    id="issue-student-name"
-                    type="text"
-                    className="form-control"
-                    placeholder="Nguyễn Văn A"
-                    value={issueStudentName}
-                    onChange={(event) => setIssueStudentName(event.target.value)}
-                    disabled={isIssuing}
-                    required
-                  />
-                </div>
-                <div className="mb-3">
-                  <label htmlFor="issue-course-name" className="form-label">Khóa học / Chương trình</label>
-                  <input
-                    id="issue-course-name"
-                    type="text"
-                    className="form-control"
-                    placeholder="Blockchain Engineering"
-                    value={issueCourseName}
-                    onChange={(event) => setIssueCourseName(event.target.value)}
-                    disabled={isIssuing}
-                    required
-                  />
-                </div>
+                )}
+
                 <div className="mb-3">
                   <label htmlFor="issue-replaces-id" className="form-label">
                     Replaces Certificate ID <span className="text-muted small">(tùy chọn, dùng khi cấp lại)</span>
@@ -751,18 +902,28 @@ export function AdminPage() {
                   <button
                     type="submit"
                     className="btn btn-success"
-                    disabled={!canIssue || isIssuing}
+                    disabled={
+                      !canIssue ||
+                      isIssuing ||
+                      (singleIssueMode === "upload" && !uploadedPdfHash)
+                    }
                   >
-                    {isIssuing ? "Đang xử lý..." : "Tạo PDF + QR & Ký MetaMask"}
+                    {isIssuing
+                      ? "Đang xử lý..."
+                      : singleIssueMode === "generate"
+                        ? "Tạo PDF + QR & Ký MetaMask"
+                        : "Ký MetaMask với PDF đã chọn"}
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-outline-secondary"
-                    disabled={isIssuing}
-                    onClick={() => void handlePreviewSinglePdf()}
-                  >
-                    Tải PDF mẫu
-                  </button>
+                  {singleIssueMode === "generate" && (
+                    <button
+                      type="button"
+                      className="btn btn-outline-secondary"
+                      disabled={isIssuing}
+                      onClick={() => void handlePreviewSinglePdf()}
+                    >
+                      Tải PDF mẫu
+                    </button>
+                  )}
                 </div>
               </form>
 
