@@ -23,6 +23,7 @@ import {
   generateCertificatePdf,
   type GeneratedCertificatePdf,
 } from "../utils/pdfGenerator";
+import { formatFriendlyRpcError } from "../utils/rpcErrors";
 
 const REVOKE_REASON_CODES = [1, 2, 3, 4] as const;
 
@@ -256,6 +257,29 @@ function getTransactionErrorMessage(error: unknown, t: Translations): string {
   if (details.includes("insufficient funds")) {
     return t.admin.txErrInsufficientFunds;
   }
+  if (
+    details.includes("nonce too high") ||
+    details.includes("nonce has already been used") ||
+    details.includes("nonce too low")
+  ) {
+    return t.admin.txErrNonceMismatch;
+  }
+  if (
+    details.includes("bad_data") ||
+    details.includes("could not decode result data") ||
+    details.includes('value="0x"')
+  ) {
+    return t.admin.txErrContractMissing;
+  }
+  if (
+    details.includes("failed to fetch") ||
+    details.includes("network error") ||
+    details.includes("econnrefused") ||
+    details.includes("could not detect network") ||
+    details.includes("timeout")
+  ) {
+    return t.admin.txErrRpcOffline;
+  }
 
   return getErrorMessage(error, t.admin.txErrDefault);
 }
@@ -402,6 +426,7 @@ export function AdminPage() {
         ok: false,
         message: t.admin.errInvalidPdfFile,
       });
+      event.target.value = "";
       return;
     }
 
@@ -413,9 +438,13 @@ export function AdminPage() {
     } catch (error) {
       setUploadedPdfName(null);
       setUploadedPdfHash(null);
-      setIssueFeedback({ ok: false, message: getErrorMessage(error, t.admin.txErrDefault) });
+      setIssueFeedback({
+        ok: false,
+        message: formatFriendlyRpcError(error, t, t.admin.txErrDefault),
+      });
     } finally {
       setIssueStatusText(null);
+      event.target.value = "";
     }
   };
 
@@ -526,6 +555,8 @@ export function AdminPage() {
       setCsvFileName(null);
       setCsvRows([]);
       setBatchFeedback({ ok: false, message: getErrorMessage(error, t.admin.txErrDefault) });
+    } finally {
+      event.target.value = "";
     }
   };
 
@@ -678,7 +709,7 @@ export function AdminPage() {
     } catch (error) {
       setReissueResult({
         kind: "error",
-        message: getErrorMessage(error, t.admin.txErrDefault),
+        message: formatFriendlyRpcError(error, t, t.admin.txErrDefault),
       });
     } finally {
       setIsCheckingReissue(false);

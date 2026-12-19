@@ -6,6 +6,7 @@ import {
   type TwoLayerVerificationResult,
 } from "../services/contractService";
 import { formatIssueDate } from "../utils/formatters";
+import { formatFriendlyRpcError } from "../utils/rpcErrors";
 
 interface LoadedCertificateState {
   certId: string;
@@ -74,7 +75,8 @@ export function CertificateDetailPage() {
 
       {!isLoading && result?.status === "rpc_error" && (
         <div className="alert alert-danger">
-          <strong>{t.detail.rpcErrorPrefix}</strong> {result.errorMessage}
+          <strong>{t.detail.rpcErrorPrefix}</strong>{" "}
+          {formatFriendlyRpcError(result.errorMessage, t, t.hints.errRpcUnreachable)}
         </div>
       )}
 

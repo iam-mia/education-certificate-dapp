@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useLanguage } from "../hooks/useLanguage";
 import {
@@ -9,6 +9,7 @@ import {
 import type { VerificationStatus } from "../types/certificate";
 import { formatIssueDate, shortenAddress } from "../utils/formatters";
 import { computeFileSha256 } from "../utils/hashUtils";
+import { formatFriendlyRpcError } from "../utils/rpcErrors";
 
 const STATUS_BADGES: Record<
   VerificationStatus,
@@ -51,6 +52,7 @@ export function VerifyPage() {
   const [isLoading, setIsLoading] = useState(Boolean(routeCertId));
   const [fileError, setFileError] = useState<string | null>(null);
   const [result, setResult] = useState<TwoLayerVerificationResult | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   if (routeCertId !== prevRouteCertId) {
     setPrevRouteCertId(routeCertId);
@@ -111,6 +113,7 @@ export function VerifyPage() {
 
     if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
       setFileError(t.verify.invalidPdfError);
+      e.target.value = "";
       return;
     }
 
@@ -122,7 +125,21 @@ export function VerifyPage() {
         await runVerification(certId, hash);
       }
     } catch (err) {
-      setFileError(err instanceof Error ? err.message : t.verify.hashPdfError);
+      setFileError(formatFriendlyRpcError(err, t, t.verify.hashPdfError));
+    } finally {
+      e.target.value = "";
+    }
+  };
+
+  const handleClearPdf = () => {
+    setPdfFileName(null);
+    setComputedHash(null);
+    setFileError(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+    if (certId.trim() && result) {
+      void runVerification(certId);
     }
   };
 
@@ -173,10 +190,22 @@ export function VerifyPage() {
             </div>
 
             <div className="col-md-5">
-              <label htmlFor="pdfFileInput" className="form-label fw-semibold">
-                {t.verify.layer2Label}
-              </label>
+              <div className="d-flex justify-content-between align-items-center">
+                <label htmlFor="pdfFileInput" className="form-label fw-semibold mb-1">
+                  {t.verify.layer2Label}
+                </label>
+                {pdfFileName && (
+                  <button
+                    type="button"
+                    className="btn btn-link btn-sm p-0 text-decoration-none"
+                    onClick={handleClearPdf}
+                  >
+                    {t.hints.verifyClearFile}
+                  </button>
+                )}
+              </div>
               <input
+                ref={fileInputRef}
                 id="pdfFileInput"
                 type="file"
                 accept=".pdf,application/pdf"
@@ -231,9 +260,12 @@ export function VerifyPage() {
               )}
               {result.status === "rpc_error" && (
                 <>
-                  <strong>{t.verify.rpcErrorPrefix}</strong> {t.verify.rpcErrorBefore}
-                  {result.errorMessage}
-                  {t.verify.rpcErrorAfter}
+                  <strong>{t.verify.rpcErrorPrefix}</strong>{" "}
+                  {formatFriendlyRpcError(
+                    result.errorMessage,
+                    t,
+                    `${t.verify.rpcErrorBefore}${result.errorMessage ?? ""}${t.verify.rpcErrorAfter}`
+                  )}
                 </>
               )}
             </div>

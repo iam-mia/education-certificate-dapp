@@ -10,6 +10,7 @@ import {
 import { EXPECTED_CHAIN_ID, getExplorerTxUrl, getNetworkName } from "../services/walletService";
 import type { CertificateEventLog, CertificateStats } from "../types/certificate";
 import { formatDateTime, shortenAddress } from "../utils/formatters";
+import { formatFriendlyRpcError } from "../utils/rpcErrors";
 
 const DEFAULT_PAGE_SIZE = 8;
 
@@ -66,9 +67,13 @@ export function CertificateDashboard() {
 
   const errorMessage = !isConfigured
     ? t.dashboard.notConfigured
-    : rpcError === "__RPC_FALLBACK__"
-      ? t.dashboard.rpcFallbackError
-      : rpcError;
+    : rpcError
+      ? formatFriendlyRpcError(
+          rpcError === "__RPC_FALLBACK__" ? "" : rpcError,
+          t,
+          t.dashboard.rpcFallbackError
+        )
+      : null;
 
   const certificateSummaries = useMemo(
     () => buildCertificateSummaries(allEvents),

@@ -20,6 +20,7 @@ import {
 } from "../services/walletService";
 import { CONTRACT_ADDRESS, getReadProvider, getWalletRoles } from "../services/contractService";
 import { useLanguage } from "../hooks/useLanguage";
+import { formatFriendlyRpcError } from "../utils/rpcErrors";
 import { WalletContext } from "./walletContextStore";
 
 interface WalletState {
@@ -157,7 +158,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
           isAdmin: false,
           isIssuer: false,
           isCheckingRoles: false,
-          error: getErrorMessage(error, tRef.current.walletErrors.readRolesFailed),
+          error: formatFriendlyRpcError(error, tRef.current, tRef.current.walletErrors.readRolesFailed),
         }));
       }
     }

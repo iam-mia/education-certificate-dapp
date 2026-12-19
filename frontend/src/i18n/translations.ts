@@ -274,12 +274,21 @@ export interface Translations {
     txErrInvalidReason: string;
     txErrUnauthorized: string;
     txErrInsufficientFunds: string;
+    txErrNonceMismatch: string;
+    txErrRpcOffline: string;
+    txErrContractMissing: string;
     txErrDefault: string;
     errNoContractAddress: string;
     errInvalidChainId: string;
     errReadWalletNetwork: string;
     errWrongChain: (actual: number, expected: number) => string;
     errNoContractCode: (address: string, chainId: number) => string;
+  };
+  hints: {
+    errRpcUnreachable: string;
+    errContractNotDeployed: string;
+    errWebCryptoUnavailable: string;
+    verifyClearFile: string;
   };
 }
 
@@ -588,6 +597,12 @@ export const translations: Record<Language, Translations> = {
       txErrInvalidReason: "Invalid revocation reason code.",
       txErrUnauthorized: "Connected wallet does not have permission for this transaction.",
       txErrInsufficientFunds: "Wallet has insufficient ETH to cover transaction gas fees.",
+      txErrNonceMismatch:
+        "MetaMask nonce is out of sync with Hardhat Local (after restarting the node). Fix: MetaMask → 3 dots → Settings → Developer tools → Delete activity and nonce data, then retry.",
+      txErrRpcOffline:
+        "Cannot reach the blockchain RPC node. Please make sure Hardhat Node (or run-local.bat) is running and check your network connection.",
+      txErrContractMissing:
+        "No EducationCertificate contract found at VITE_CONTRACT_ADDRESS on this network. If you restarted Hardhat Node, run `npm run seed:local` (or `run-local.bat`) again.",
       txErrDefault: "Transaction failed.",
       errNoContractAddress: "VITE_CONTRACT_ADDRESS is not configured.",
       errInvalidChainId: "VITE_CHAIN_ID is invalid.",
@@ -596,6 +611,15 @@ export const translations: Record<Language, Translations> = {
         `Wrong network: wallet is on Chain ID ${actual}, please switch to Chain ID ${expected}.`,
       errNoContractCode: (address, chainId) =>
         `No contract bytecode found at ${address} on Chain ID ${chainId}. Check your contract address config.`,
+    },
+    hints: {
+      errRpcUnreachable:
+        "Cannot connect to the blockchain RPC node. Please verify that Hardhat Node (`npx hardhat node` or `run-local.bat`) is running and `VITE_RPC_URL` is correct.",
+      errContractNotDeployed:
+        "No contract found at the configured address on this network. If Hardhat Node was restarted, re-run `npm run seed:local` (or `run-local.bat`) and restart `npm run dev`.",
+      errWebCryptoUnavailable:
+        "Browser Web Crypto API requires HTTPS or `http://localhost`. Please open the app via `http://localhost:5173` (or HTTPS) to hash PDF files.",
+      verifyClearFile: "Clear PDF",
     },
   },
   vi: {
@@ -902,6 +926,12 @@ export const translations: Record<Language, Translations> = {
       txErrInvalidReason: "Mã lý do thu hồi không hợp lệ.",
       txErrUnauthorized: "Ví hiện tại không có đủ quyền để thực hiện giao dịch này.",
       txErrInsufficientFunds: "Ví không đủ ETH để trả phí gas giao dịch.",
+      txErrNonceMismatch:
+        "Nonce của MetaMask bị lệch sau khi khởi động lại Hardhat Node. Cách sửa: mở MetaMask → dấu 3 chấm → Settings → Advanced → Clear activity tab data, rồi ký lại.",
+      txErrRpcOffline:
+        "Không thể kết nối tới nút blockchain RPC. Hãy kiểm tra cửa sổ Hardhat Node (hoặc chạy lại run-local.bat) và kết nối mạng.",
+      txErrContractMissing:
+        "Không tìm thấy hợp đồng EducationCertificate tại VITE_CONTRACT_ADDRESS trên mạng hiện tại. Nếu bạn vừa bật lại Hardhat Node, hãy chạy lại `npm run seed:local` (hoặc `run-local.bat`).",
       txErrDefault: "Giao dịch thất bại.",
       errNoContractAddress: "Chưa cấu hình VITE_CONTRACT_ADDRESS.",
       errInvalidChainId: "VITE_CHAIN_ID không hợp lệ.",
@@ -910,6 +940,15 @@ export const translations: Record<Language, Translations> = {
         `Sai mạng: ví đang ở Chain ID ${actual}, vui lòng chuyển sang Chain ID ${expected}.`,
       errNoContractCode: (address, chainId) =>
         `Không tìm thấy contract tại ${address} trên Chain ID ${chainId}. Hãy kiểm tra địa chỉ hợp đồng.`,
+    },
+    hints: {
+      errRpcUnreachable:
+        "Không kết nối được tới nút blockchain RPC. Hãy đảm bảo cửa sổ Hardhat Node (`npx hardhat node` hoặc `run-local.bat`) đang chạy và `VITE_RPC_URL` chính xác.",
+      errContractNotDeployed:
+        "Không tìm thấy hợp đồng tại địa chỉ đã cấu hình trên mạng này. Nếu vừa khởi động lại Hardhat Node, hãy chạy lại `npm run seed:local` (hoặc `run-local.bat`) và khởi động lại `npm run dev`.",
+      errWebCryptoUnavailable:
+        "Trình duyệt chỉ bật Web Crypto API trên HTTPS hoặc `http://localhost`. Vui lòng mở ứng dụng qua `http://localhost:5173` (hoặc HTTPS) để băm tệp PDF.",
+      verifyClearFile: "Bỏ chọn PDF",
     },
   },
 };
