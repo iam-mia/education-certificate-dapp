@@ -10,6 +10,7 @@ import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
  */
 contract EducationCertificate is AccessControl {
     bytes32 public constant ISSUER_ROLE = keccak256("ISSUER_ROLE");
+    uint256 public constant MAX_BATCH_SIZE = 100;
 
     struct Certificate {
         string certId;
@@ -50,7 +51,78 @@ contract EducationCertificate is AccessControl {
         _grantRole(ISSUER_ROLE, msg.sender);
     }
 
-    // TODO (Member 1 - Bách): Implement issueCertificate(...) and batchIssueCertificates(...)
+    /**
+     * @notice Issues a single academic certificate record on-chain.
+     * @param certId Unique certificate identifier (e.g., "CERT-2026-001").
+     * @param documentHash SHA-256 hash of the final PDF certificate (with embedded QR).
+     * @param replacesCertId Previous revoked certId if reissuing; empty string otherwise.
+     */
+    function issueCertificate(
+        string calldata certId,
+        bytes32 documentHash,
+        string calldata replacesCertId
+    ) external onlyRole(ISSUER_ROLE) {
+        _validateReplacesCertId(replacesCertId);
+        _storeCertificate(certId, documentHash, replacesCertId, uint64(block.timestamp));
+        totalIssued += 1;
+    }
+
+    /**
+     * @notice Issues multiple certificates in a single transaction (e.g., CSV batch issuance).
+     * @param certIds Array of unique certificate identifiers.
+     * @param documentHashes Array of SHA-256 PDF hashes corresponding to certIds.
+     */
+    function batchIssueCertificates(
+        string[] calldata certIds,
+        bytes32[] calldata documentHashes
+    ) external onlyRole(ISSUER_ROLE) {
+        uint256 length = certIds.length;
+        require(length > 0, "Batch cannot be empty");
+        require(length == documentHashes.length, "Array length mismatch");
+        require(length <= MAX_BATCH_SIZE, "Batch exceeds maximum size");
+
+        uint64 issuedAt = uint64(block.timestamp);
+        for (uint256 i = 0; i < length; ) {
+            _storeCertificate(certIds[i], documentHashes[i], "", issuedAt);
+            unchecked {
+                ++i;
+            }
+        }
+        totalIssued += length;
+    }
+
+    function _storeCertificate(
+        string calldata certId,
+        bytes32 documentHash,
+        string memory replacesCertId,
+        uint64 issuedAt
+    ) internal {
+        require(bytes(certId).length > 0, "Certificate ID cannot be empty");
+        require(documentHash != bytes32(0), "Document hash cannot be empty");
+        require(!certificates[certId].exists, "Certificate already exists");
+        require(!usedHashes[documentHash], "Document hash already used");
+
+        certificates[certId] = Certificate({
+            certId: certId,
+            documentHash: documentHash,
+            issuer: msg.sender,
+            issuedAt: issuedAt,
+            isRevoked: false,
+            revokeReasonCode: 0,
+            replacesCertId: replacesCertId,
+            exists: true
+        });
+        usedHashes[documentHash] = true;
+
+        emit CertificateIssued(
+            certId,
+            certId,
+            documentHash,
+            msg.sender,
+            issuedAt,
+            replacesCertId
+        );
+    }
 
     /**
      * @notice Returns the stored certificate record for a given certId.
