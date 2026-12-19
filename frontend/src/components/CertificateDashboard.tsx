@@ -1,38 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { useLanguage } from "../hooks/useLanguage";
 import {
   buildCertificateSummaries,
   CONTRACT_ADDRESS,
   getStats,
   queryAllCertificateEvents,
-  REVOKE_REASON_LABELS,
 } from "../services/contractService";
 import { EXPECTED_CHAIN_ID, getExplorerTxUrl, getNetworkName } from "../services/walletService";
 import type { CertificateEventLog, CertificateStats } from "../types/certificate";
-import { formatIssueDate, shortenAddress } from "../utils/formatters";
+import { formatDateTime, shortenAddress } from "../utils/formatters";
 
 const DEFAULT_PAGE_SIZE = 8;
 
 type DashboardTab = "certificates" | "events";
 
-function formatEventDateTime(unixTimestampSeconds?: number): string {
-  if (!unixTimestampSeconds) {
-    return "N/A";
-  }
-  const date = new Date(unixTimestampSeconds * 1000);
-  if (Number.isNaN(date.getTime())) {
-    return formatIssueDate(unixTimestampSeconds);
-  }
-  return date.toLocaleString("vi-VN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
 export function CertificateDashboard() {
+  const { lang, t } = useLanguage();
   const isConfigured = Boolean(CONTRACT_ADDRESS);
 
   const [activeTab, setActiveTab] = useState<DashboardTab>("certificates");
@@ -42,11 +26,7 @@ export function CertificateDashboard() {
   const [eventPage, setEventPage] = useState(1);
   const [refreshTick, setRefreshTick] = useState(0);
   const [isLoading, setIsLoading] = useState(isConfigured);
-  const [errorMessage, setErrorMessage] = useState<string | null>(
-    isConfigured
-      ? null
-      : "Chưa cấu hình VITE_CONTRACT_ADDRESS trong frontend/.env nên chưa thể tải dữ liệu on-chain."
-  );
+  const [rpcError, setRpcError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isConfigured) {
@@ -65,14 +45,11 @@ export function CertificateDashboard() {
         if (isCancelled) return;
         setStats(nextStats);
         setAllEvents(nextEvents);
-        setErrorMessage(null);
+        setRpcError(null);
       } catch (err) {
         if (isCancelled) return;
-        const message =
-          err instanceof Error
-            ? err.message
-            : "Không thể kết nối tới blockchain RPC node để tải thống kê và lịch sử sự kiện.";
-        setErrorMessage(message);
+        const message = err instanceof Error ? err.message : "__RPC_FALLBACK__";
+        setRpcError(message);
       } finally {
         if (!isCancelled) {
           setIsLoading(false);
@@ -86,6 +63,12 @@ export function CertificateDashboard() {
       isCancelled = true;
     };
   }, [isConfigured, refreshTick]);
+
+  const errorMessage = !isConfigured
+    ? t.dashboard.notConfigured
+    : rpcError === "__RPC_FALLBACK__"
+      ? t.dashboard.rpcFallbackError
+      : rpcError;
 
   const certificateSummaries = useMemo(
     () => buildCertificateSummaries(allEvents),
@@ -116,7 +99,7 @@ export function CertificateDashboard() {
   const handleRefresh = () => {
     if (!isConfigured) return;
     setIsLoading(true);
-    setErrorMessage(null);
+    setRpcError(null);
     setRefreshTick((prev) => prev + 1);
   };
 
@@ -132,12 +115,12 @@ export function CertificateDashboard() {
   };
 
   return (
-    <section className="mb-4" aria-label="On-chain certificate statistics and history">
+    <section className="mb-4" aria-label={t.dashboard.title}>
       <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div>
-          <h2 className="h4 fw-bold mb-0">Thống kê On-Chain</h2>
+          <h2 className="h4 fw-bold mb-0">{t.dashboard.title}</h2>
           <p className="text-muted small mb-0">
-            Dữ liệu trực tiếp từ smart contract trên mạng {getNetworkName(EXPECTED_CHAIN_ID)} (Chain ID {EXPECTED_CHAIN_ID})
+            {t.dashboard.subtitle(getNetworkName(EXPECTED_CHAIN_ID), EXPECTED_CHAIN_ID)}
           </p>
         </div>
 
@@ -147,7 +130,7 @@ export function CertificateDashboard() {
           onClick={handleRefresh}
           disabled={!isConfigured || isLoading}
         >
-          {isLoading ? "Đang tải..." : "Làm mới dữ liệu"}
+          {isLoading ? t.dashboard.loadingData : t.dashboard.refreshData}
         </button>
       </div>
 
@@ -157,7 +140,7 @@ export function CertificateDashboard() {
           role="alert"
         >
           <div className="small mb-0">
-            <strong>Lưu ý kết nối On-Chain:</strong> {errorMessage}
+            <strong>{t.dashboard.connectionNote}</strong> {errorMessage}
           </div>
         </div>
       )}
@@ -168,14 +151,12 @@ export function CertificateDashboard() {
           <div className="card h-100 border-primary border-opacity-25 shadow-sm">
             <div className="card-body">
               <div className="text-uppercase small fw-semibold text-primary mb-1">
-                Tổng đã cấp
+                {t.dashboard.statIssuedTitle}
               </div>
               <div className="display-6 fw-bold text-primary">
                 {isLoading && !stats ? "…" : (stats?.issued ?? 0)}
               </div>
-              <div className="text-muted small mt-1">
-                Tổng số chứng chỉ đã được ghi nhận trên blockchain
-              </div>
+              <div className="text-muted small mt-1">{t.dashboard.statIssuedDesc}</div>
             </div>
           </div>
         </div>
@@ -184,14 +165,12 @@ export function CertificateDashboard() {
           <div className="card h-100 border-danger border-opacity-25 shadow-sm">
             <div className="card-body">
               <div className="text-uppercase small fw-semibold text-danger mb-1">
-                Đã thu hồi
+                {t.dashboard.statRevokedTitle}
               </div>
               <div className="display-6 fw-bold text-danger">
                 {isLoading && !stats ? "…" : (stats?.revoked ?? 0)}
               </div>
-              <div className="text-muted small mt-1">
-                Số chứng chỉ đã bị thu hồi (vẫn lưu lịch sử bất biến)
-              </div>
+              <div className="text-muted small mt-1">{t.dashboard.statRevokedDesc}</div>
             </div>
           </div>
         </div>
@@ -200,14 +179,12 @@ export function CertificateDashboard() {
           <div className="card h-100 border-success border-opacity-25 shadow-sm">
             <div className="card-body">
               <div className="text-uppercase small fw-semibold text-success mb-1">
-                Đang hiệu lực
+                {t.dashboard.statActiveTitle}
               </div>
               <div className="display-6 fw-bold text-success">
                 {isLoading && !stats ? "…" : (stats?.active ?? 0)}
               </div>
-              <div className="text-muted small mt-1">
-                Chứng chỉ hợp lệ đang hoạt động (Tổng đã cấp − Đã thu hồi)
-              </div>
+              <div className="text-muted small mt-1">{t.dashboard.statActiveDesc}</div>
             </div>
           </div>
         </div>
@@ -226,7 +203,7 @@ export function CertificateDashboard() {
               }`}
               onClick={() => setActiveTab("certificates")}
             >
-              Danh sách chứng chỉ{" "}
+              {t.dashboard.tabCertificates}{" "}
               <span className="badge text-bg-light text-dark ms-1">
                 {certificateSummaries.length}
               </span>
@@ -240,19 +217,17 @@ export function CertificateDashboard() {
               }`}
               onClick={() => setActiveTab("events")}
             >
-              Lịch sử sự kiện (Audit Log){" "}
-              <span className="badge text-bg-light text-dark ms-1">
-                {allEvents.length}
-              </span>
+              {t.dashboard.tabEvents}{" "}
+              <span className="badge text-bg-light text-dark ms-1">{allEvents.length}</span>
             </button>
           </div>
 
           <span className="text-muted small">
             {activeTab === "certificates" ? (
-              <>Trạng thái hiện tại của từng mã chứng chỉ (1 dòng / mã)</>
+              <>{t.dashboard.tabCertificatesHint}</>
             ) : (
               <>
-                Nhật ký bất biến <code>CertificateIssued</code> &amp;{" "}
+                {t.dashboard.tabEventsHintPrefix} <code>CertificateIssued</code> &amp;{" "}
                 <code>CertificateRevoked</code>
               </>
             )}
@@ -264,13 +239,13 @@ export function CertificateDashboard() {
             <table className="table table-hover align-middle mb-0">
               <thead className="table-light">
                 <tr>
-                  <th scope="col">Trạng thái hiện tại</th>
-                  <th scope="col">Mã chứng chỉ</th>
-                  <th scope="col">Đơn vị cấp</th>
-                  <th scope="col">Cập nhật gần nhất</th>
-                  <th scope="col">Transaction</th>
+                  <th scope="col">{t.dashboard.colCurrentStatus}</th>
+                  <th scope="col">{t.dashboard.colCertId}</th>
+                  <th scope="col">{t.dashboard.colIssuer}</th>
+                  <th scope="col">{t.dashboard.colLatestUpdate}</th>
+                  <th scope="col">{t.dashboard.colTransaction}</th>
                   <th scope="col" className="text-end">
-                    Thao tác
+                    {t.dashboard.colOperations}
                   </th>
                 </tr>
               </thead>
@@ -278,13 +253,13 @@ export function CertificateDashboard() {
                 {isLoading && paginatedCertificates.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="text-center py-4 text-muted">
-                      Đang tải danh sách chứng chỉ từ blockchain...
+                      {t.dashboard.loadingCertificates}
                     </td>
                   </tr>
                 ) : paginatedCertificates.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="text-center py-4 text-muted">
-                      Chưa có chứng chỉ nào được phát hành trên blockchain.
+                      {t.dashboard.emptyCertificates}
                     </td>
                   </tr>
                 ) : (
@@ -299,17 +274,16 @@ export function CertificateDashboard() {
                           <span
                             className={`badge ${isActive ? "text-bg-success" : "text-bg-danger"}`}
                           >
-                            {isActive ? "Đang hiệu lực" : "Đã thu hồi"}
+                            {isActive ? t.dashboard.badgeActive : t.dashboard.badgeRevoked}
                           </span>
                           {!isActive && cert.reasonCode ? (
                             <div className="small text-muted mt-1">
-                              {REVOKE_REASON_LABELS[cert.reasonCode] ??
-                                `Reason #${cert.reasonCode}`}
+                              {t.revokeReasons[cert.reasonCode] ?? `#${cert.reasonCode}`}
                             </div>
                           ) : null}
                           {cert.replacesCertId ? (
                             <div className="small text-muted mt-1">
-                              Cấp lại thay thế: <code>{cert.replacesCertId}</code>
+                              {t.dashboard.replacesPrefix} <code>{cert.replacesCertId}</code>
                             </div>
                           ) : null}
                         </td>
@@ -324,19 +298,19 @@ export function CertificateDashboard() {
                         </td>
 
                         <td className="font-monospace small" title={cert.issuer}>
-                          {cert.issuer ? shortenAddress(cert.issuer) : "N/A"}
+                          {cert.issuer ? shortenAddress(cert.issuer) : t.common.na}
                         </td>
 
                         <td className="small">
                           <div>
                             {isActive
-                              ? formatEventDateTime(cert.issuedAt)
-                              : formatEventDateTime(cert.revokedAt)}
+                              ? formatDateTime(cert.issuedAt, lang)
+                              : formatDateTime(cert.revokedAt, lang)}
                           </div>
                           <div className="text-muted">
                             {isActive
-                              ? `Cấp tại Block #${cert.latestBlockNumber}`
-                              : `Thu hồi tại Block #${cert.latestBlockNumber}`}
+                              ? t.dashboard.issuedAtBlock(cert.latestBlockNumber)
+                              : t.dashboard.revokedAtBlock(cert.latestBlockNumber)}
                           </div>
                         </td>
 
@@ -359,7 +333,7 @@ export function CertificateDashboard() {
 
                         <td className="text-end">
                           <Link to={detailUrl} className="btn btn-outline-primary btn-sm">
-                            Xem chi tiết
+                            {t.common.viewDetail}
                           </Link>
                         </td>
                       </tr>
@@ -372,13 +346,13 @@ export function CertificateDashboard() {
             <table className="table table-hover align-middle mb-0">
               <thead className="table-light">
                 <tr>
-                  <th scope="col">Hành động (Event)</th>
-                  <th scope="col">Mã chứng chỉ</th>
-                  <th scope="col">Người thực hiện</th>
-                  <th scope="col">Thời gian / Block</th>
-                  <th scope="col">Transaction</th>
+                  <th scope="col">{t.dashboard.colAction}</th>
+                  <th scope="col">{t.dashboard.colCertId}</th>
+                  <th scope="col">{t.dashboard.colActor}</th>
+                  <th scope="col">{t.dashboard.colTimeBlock}</th>
+                  <th scope="col">{t.dashboard.colTransaction}</th>
                   <th scope="col" className="text-end">
-                    Thao tác
+                    {t.dashboard.colOperations}
                   </th>
                 </tr>
               </thead>
@@ -386,13 +360,13 @@ export function CertificateDashboard() {
                 {isLoading && paginatedEvents.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="text-center py-4 text-muted">
-                      Đang tải lịch sử sự kiện từ blockchain...
+                      {t.dashboard.loadingEvents}
                     </td>
                   </tr>
                 ) : paginatedEvents.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="text-center py-4 text-muted">
-                      Chưa có sự kiện cấp phát hoặc thu hồi nào được ghi nhận.
+                      {t.dashboard.emptyEvents}
                     </td>
                   </tr>
                 ) : (
@@ -409,17 +383,18 @@ export function CertificateDashboard() {
                           <span
                             className={`badge ${isIssued ? "text-bg-success" : "text-bg-danger"}`}
                           >
-                            {isIssued ? "Cấp phát" : "Thu hồi"}
+                            {isIssued
+                              ? t.dashboard.badgeIssuedAction
+                              : t.dashboard.badgeRevokedAction}
                           </span>
                           {!isIssued && event.reasonCode ? (
                             <div className="small text-muted mt-1">
-                              {REVOKE_REASON_LABELS[event.reasonCode] ??
-                                `Reason #${event.reasonCode}`}
+                              {t.revokeReasons[event.reasonCode] ?? `#${event.reasonCode}`}
                             </div>
                           ) : null}
                           {isIssued && event.replacesCertId ? (
                             <div className="small text-muted mt-1">
-                              Cấp lại thay thế: <code>{event.replacesCertId}</code>
+                              {t.dashboard.replacesPrefix} <code>{event.replacesCertId}</code>
                             </div>
                           ) : null}
                         </td>
@@ -434,12 +409,14 @@ export function CertificateDashboard() {
                         </td>
 
                         <td className="font-monospace small" title={event.actor ?? ""}>
-                          {event.actor ? shortenAddress(event.actor) : "N/A"}
+                          {event.actor ? shortenAddress(event.actor) : t.common.na}
                         </td>
 
                         <td className="small">
-                          <div>{formatEventDateTime(event.timestamp)}</div>
-                          <div className="text-muted">Block #{event.blockNumber}</div>
+                          <div>{formatDateTime(event.timestamp, lang)}</div>
+                          <div className="text-muted">
+                            {t.dashboard.blockPrefix(event.blockNumber)}
+                          </div>
                         </td>
 
                         <td className="font-monospace small">
@@ -461,7 +438,7 @@ export function CertificateDashboard() {
 
                         <td className="text-end">
                           <Link to={detailUrl} className="btn btn-outline-primary btn-sm">
-                            Xem chi tiết
+                            {t.common.viewDetail}
                           </Link>
                         </td>
                       </tr>
@@ -476,9 +453,15 @@ export function CertificateDashboard() {
         {currentTotalItems > 0 && (
           <div className="card-footer bg-white d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
             <div className="small text-muted">
-              Trang <strong>{currentPage}</strong> / {currentTotalPages} (Hiển thị{" "}
-              {currentDisplayedCount} / {currentTotalItems}{" "}
-              {activeTab === "certificates" ? "chứng chỉ" : "sự kiện"})
+              <strong>{t.common.pageOf(currentPage, currentTotalPages)}</strong> (
+              {t.common.showingCount(
+                currentDisplayedCount,
+                currentTotalItems,
+                activeTab === "certificates"
+                  ? t.dashboard.unitCertificates
+                  : t.dashboard.unitEvents
+              )}
+              )
             </div>
 
             <nav aria-label="Dashboard pagination">
@@ -490,7 +473,7 @@ export function CertificateDashboard() {
                     onClick={() => handlePageChange(currentPage - 1)}
                     disabled={currentPage <= 1 || isLoading}
                   >
-                    Trước
+                    {t.common.previous}
                   </button>
                 </li>
                 <li className="page-item active" aria-current="page">
@@ -507,7 +490,7 @@ export function CertificateDashboard() {
                     onClick={() => handlePageChange(currentPage + 1)}
                     disabled={currentPage >= currentTotalPages || isLoading}
                   >
-                    Sau
+                    {t.common.next}
                   </button>
                 </li>
               </ul>

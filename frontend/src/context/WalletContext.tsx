@@ -19,6 +19,7 @@ import {
   switchNetwork,
 } from "../services/walletService";
 import { CONTRACT_ADDRESS, getReadProvider, getWalletRoles } from "../services/contractService";
+import { useLanguage } from "../hooks/useLanguage";
 import { WalletContext } from "./walletContextStore";
 
 interface WalletState {
@@ -48,6 +49,12 @@ function getErrorMessage(error: unknown, fallback: string): string {
 }
 
 export function WalletProvider({ children }: { children: ReactNode }) {
+  const { t } = useLanguage();
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
+
   const [wallet, setWallet] = useState<WalletState>(initialWalletState);
   const requestId = useRef(0);
   const metaMaskAvailable = isMetaMaskInstalled();
@@ -103,7 +110,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
           isAdmin: false,
           isIssuer: false,
           isCheckingRoles: false,
-          error: `Mạng ví hiện tại (${getNetworkName(chainId)}) không khớp mạng yêu cầu ${getNetworkName(EXPECTED_CHAIN_ID)} (Chain ID ${EXPECTED_CHAIN_ID}).`,
+          error: null,
         }));
         return;
       }
@@ -150,7 +157,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
           isAdmin: false,
           isIssuer: false,
           isCheckingRoles: false,
-          error: getErrorMessage(error, "Không thể đọc vai trò ví từ smart contract."),
+          error: getErrorMessage(error, tRef.current.walletErrors.readRolesFailed),
         }));
       }
     }
@@ -195,7 +202,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         isAdmin: false,
         isIssuer: false,
         isCheckingRoles: false,
-        error: getErrorMessage(error, "Không thể kết nối ví MetaMask."),
+        error: getErrorMessage(error, tRef.current.walletErrors.connectFailed),
       }));
       return;
     }
@@ -214,7 +221,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     } catch (error) {
       setWallet((current) => ({
         ...current,
-        error: getErrorMessage(error, "Không thể chuyển mạng trong MetaMask."),
+        error: getErrorMessage(error, tRef.current.walletErrors.switchFailed(getNetworkName(EXPECTED_CHAIN_ID))),
       }));
     } finally {
       setWallet((current) => ({ ...current, isSwitchingNetwork: false }));
@@ -223,7 +230,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
 
   const getSigner = useCallback(async (): Promise<Signer> => {
     if (!window.ethereum) {
-      throw new Error("MetaMask chưa được cài đặt.");
+      throw new Error(tRef.current.walletErrors.notInstalled);
     }
 
     const provider = new BrowserProvider(window.ethereum);
@@ -251,11 +258,21 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const isWrongNetwork = Boolean(wallet.address) && !isExpectedNetwork(wallet.chainId);
+  const resolvedError =
+    wallet.error ??
+    (isWrongNetwork
+      ? t.walletErrors.wrongNetworkNotice(
+          getNetworkName(wallet.chainId),
+          getNetworkName(EXPECTED_CHAIN_ID),
+          EXPECTED_CHAIN_ID
+        )
+      : null);
 
   return (
     <WalletContext.Provider
       value={{
         ...wallet,
+        error: resolvedError,
         isWrongNetwork,
         isMetaMaskInstalled: metaMaskAvailable,
         connect,
