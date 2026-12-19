@@ -1,120 +1,19 @@
-import { useEffect, useState } from "react";
 import { Link, NavLink } from "react-router-dom";
-import {
-  connectWallet,
-  EXPECTED_CHAIN_ID,
-  getConnectedWallet,
-  getCurrentChainId,
-  getNetworkName,
-  isExpectedNetwork,
-  isMetaMaskInstalled,
-  onAccountsChanged,
-  onChainChanged,
-  switchNetwork,
-} from "../services/walletService";
+import { useLanguage } from "../hooks/useLanguage";
+import { useWallet } from "../hooks/useWallet";
+import { EXPECTED_CHAIN_ID, getNetworkName } from "../services/walletService";
 import { shortenAddress } from "../utils/formatters";
 
 export function Navbar() {
-  const [address, setAddress] = useState<string | null>(null);
-  const [chainId, setChainId] = useState<number | null>(null);
-  const [isConnecting, setIsConnecting] = useState(false);
-  const [isSwitching, setIsSwitching] = useState(false);
-  const [walletError, setWalletError] = useState<string | null>(null);
-
-  const metaMaskAvailable = isMetaMaskInstalled();
-  const wrongNetwork = Boolean(address) && !isExpectedNetwork(chainId);
-
-  useEffect(() => {
-    if (!metaMaskAvailable) {
-      return;
-    }
-
-    let isMounted = true;
-
-    const initWallet = async () => {
-      try {
-        const existing = await getConnectedWallet();
-        if (!isMounted) return;
-        if (existing) {
-          setAddress(existing.address);
-          setChainId(existing.chainId);
-        } else {
-          const currentChain = await getCurrentChainId();
-          if (isMounted) {
-            setChainId(currentChain);
-          }
-        }
-      } catch {
-        // Ignore silent auto-detection errors
-      }
-    };
-
-    void initWallet();
-
-    const unsubscribeAccounts = onAccountsChanged((accounts) => {
-      if (accounts.length === 0) {
-        setAddress(null);
-      } else {
-        setAddress(accounts[0]);
-        setWalletError(null);
-        void getCurrentChainId().then((id) => {
-          if (isMounted) {
-            setChainId(id);
-          }
-        });
-      }
-    });
-
-    const unsubscribeChain = onChainChanged((nextChainId) => {
-      setChainId(nextChainId);
-      setWalletError(null);
-    });
-
-    return () => {
-      isMounted = false;
-      unsubscribeAccounts();
-      unsubscribeChain();
-    };
-  }, [metaMaskAvailable]);
-
-  const handleConnect = async () => {
-    setWalletError(null);
-    setIsConnecting(true);
-    try {
-      const connection = await connectWallet();
-      setAddress(connection.address);
-      setChainId(connection.chainId);
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Không thể kết nối ví MetaMask.";
-      setWalletError(message);
-    } finally {
-      setIsConnecting(false);
-    }
-  };
-
-  const handleSwitchNetwork = async () => {
-    setWalletError(null);
-    setIsSwitching(true);
-    try {
-      await switchNetwork(EXPECTED_CHAIN_ID);
-      const updatedChain = await getCurrentChainId();
-      setChainId(updatedChain);
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Không thể chuyển mạng trong MetaMask.";
-      setWalletError(message);
-    } finally {
-      setIsSwitching(false);
-    }
-  };
+  const wallet = useWallet();
+  const { lang, setLang, t } = useLanguage();
 
   return (
     <header>
       <nav className="navbar navbar-expand-lg navbar-dark bg-primary shadow-sm">
         <div className="container">
           <Link className="navbar-brand fw-semibold" to="/">
-            EduCert DApp
+            {t.common.appName}
           </Link>
 
           <button
@@ -133,73 +32,96 @@ export function Navbar() {
             <ul className="navbar-nav me-auto mb-2 mb-lg-0">
               <li className="nav-item">
                 <NavLink className="nav-link" to="/" end>
-                  Home
+                  {t.nav.home}
                 </NavLink>
               </li>
               <li className="nav-item">
                 <NavLink className="nav-link" to="/verify">
-                  Verify Certificate
+                  {t.nav.verify}
                 </NavLink>
               </li>
               <li className="nav-item">
                 <NavLink className="nav-link" to="/admin">
-                  Admin
-                </NavLink>
-              </li>
-              <li className="nav-item">
-                <NavLink className="nav-link" to="/certificate/sample-id">
-                  Certificate Detail
+                  {t.nav.admin}
                 </NavLink>
               </li>
             </ul>
 
             <div className="d-flex align-items-center gap-2 flex-wrap">
-              {address ? (
+              <div
+                className="btn-group btn-group-sm"
+                role="group"
+                aria-label="Language switcher"
+              >
+                <button
+                  type="button"
+                  className={`btn fw-semibold ${
+                    lang === "en" ? "btn-light text-primary" : "btn-outline-light"
+                  }`}
+                  onClick={() => setLang("en")}
+                >
+                  EN
+                </button>
+                <button
+                  type="button"
+                  className={`btn fw-semibold ${
+                    lang === "vi" ? "btn-light text-primary" : "btn-outline-light"
+                  }`}
+                  onClick={() => setLang("vi")}
+                >
+                  VI
+                </button>
+              </div>
+
+              {wallet.address ? (
                 <>
-                  {wrongNetwork ? (
+                  {wallet.isWrongNetwork ? (
                     <>
                       <span
                         className="badge text-bg-warning text-dark fw-semibold py-2 px-2"
-                        title={`Mạng yêu cầu: ${getNetworkName(EXPECTED_CHAIN_ID)} (Chain ID ${EXPECTED_CHAIN_ID})`}
+                        title={t.nav.requiredNetworkTooltip(
+                          getNetworkName(EXPECTED_CHAIN_ID),
+                          EXPECTED_CHAIN_ID
+                        )}
                       >
-                        Sai mạng ({getNetworkName(chainId)})
+                        {t.nav.wrongNetwork(getNetworkName(wallet.chainId))}
                       </span>
                       <button
                         type="button"
                         className="btn btn-outline-warning btn-sm fw-semibold"
-                        onClick={handleSwitchNetwork}
-                        disabled={isSwitching}
+                        onClick={() => void wallet.switchToExpectedNetwork()}
+                        disabled={wallet.isSwitchingNetwork}
                       >
-                        {isSwitching
-                          ? "Đang chuyển..."
-                          : `Chuyển sang ${getNetworkName(EXPECTED_CHAIN_ID)}`}
+                        {wallet.isSwitchingNetwork
+                          ? t.nav.switching
+                          : t.nav.switchTo(getNetworkName(EXPECTED_CHAIN_ID))}
                       </button>
                     </>
                   ) : (
                     <span className="badge text-bg-light text-primary fw-semibold py-2 px-2">
-                      {getNetworkName(chainId)}
+                      {getNetworkName(wallet.chainId)}
                     </span>
                   )}
 
                   <span
                     className="badge bg-dark bg-opacity-25 border border-light border-opacity-50 text-white py-2 px-3 font-monospace"
-                    title={address}
+                    title={wallet.address}
                   >
-                    {shortenAddress(address)}
+                    {shortenAddress(wallet.address)}
                   </span>
                 </>
               ) : (
                 <button
                   type="button"
                   className="btn btn-light btn-sm fw-semibold text-primary"
-                  onClick={handleConnect}
-                  disabled={isConnecting}
+                  onClick={() => void wallet.connect()}
+                  disabled={wallet.isConnecting}
                 >
-                  {isConnecting
-                    ? "Đang kết nối..."
-                    : metaMaskAvailable
-                      ? "Connect Wallet"
-                      : "Cài đặt MetaMask"}
+                  {wallet.isConnecting
+                    ? t.nav.connecting
+                    : wallet.isMetaMaskInstalled
+                      ? t.nav.connectWallet
+                      : t.nav.installMetaMask}
                 </button>
               )}
             </div>
@@ -207,15 +129,15 @@ export function Navbar() {
         </div>
       </nav>
 
-      {walletError && (
+      {wallet.error && (
         <div className="bg-warning-subtle border-bottom border-warning py-2">
           <div className="container d-flex justify-content-between align-items-center gap-2 small text-dark">
-            <span>{walletError}</span>
+            <span>{wallet.error}</span>
             <button
               type="button"
               className="btn-close btn-sm"
-              aria-label="Close"
-              onClick={() => setWalletError(null)}
+              aria-label={t.common.close}
+              onClick={wallet.clearError}
             />
           </div>
         </div>

@@ -1,11 +1,16 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Navbar } from "./components/Navbar";
+import { LanguageProvider } from "./context/LanguageContext";
+import { WalletProvider } from "./context/WalletContext";
+import { useLanguage } from "./hooks/useLanguage";
 import { AdminPage } from "./pages/AdminPage";
 import { CertificateDetailPage } from "./pages/CertificateDetailPage";
 import { HomePage } from "./pages/HomePage";
 import { VerifyPage } from "./pages/VerifyPage";
 
-function App() {
+function AppShell() {
+  const { t } = useLanguage();
+
   return (
     <BrowserRouter>
       <div className="min-vh-100 d-flex flex-column bg-body-tertiary">
@@ -21,12 +26,20 @@ function App() {
           </Routes>
         </main>
         <footer className="border-top py-3 bg-white text-center text-muted small">
-          <div className="container">
-            Education Certificate Verification DApp &mdash; University Group Project
-          </div>
+          <div className="container">{t.common.footer}</div>
         </footer>
       </div>
     </BrowserRouter>
+  );
+}
+
+function App() {
+  return (
+    <LanguageProvider>
+      <WalletProvider>
+        <AppShell />
+      </WalletProvider>
+    </LanguageProvider>
   );
 }
 

@@ -126,7 +126,7 @@ export async function getConnectedWallet(): Promise<WalletConnection | null> {
  */
 export async function connectWallet(): Promise<WalletConnection> {
   if (!window.ethereum) {
-    throw new Error("MetaMask chưa được cài đặt. Vui lòng cài extension MetaMask để tiếp tục.");
+    throw new Error("MetaMask is not installed. Please install the MetaMask extension to continue.");
   }
 
   try {
@@ -143,12 +143,12 @@ export async function connectWallet(): Promise<WalletConnection> {
   } catch (err) {
     const code = extractErrorCode(err);
     if (code === 4001) {
-      throw new Error("Bạn đã từ chối yêu cầu kết nối ví MetaMask.");
+      throw new Error("You rejected the MetaMask connection request.");
     }
     if (code === -32002) {
-      throw new Error("Đang có yêu cầu kết nối MetaMask chờ xác nhận. Hãy mở MetaMask để duyệt.");
+      throw new Error("A MetaMask connection request is already pending. Please open MetaMask to approve.");
     }
-    throw err instanceof Error ? err : new Error("Không thể kết nối ví MetaMask.");
+    throw err instanceof Error ? err : new Error("Unable to connect MetaMask wallet.");
   }
 }
 
@@ -170,7 +170,7 @@ export async function getCurrentChainId(): Promise<number | null> {
  */
 export async function switchNetwork(targetChainId: number = EXPECTED_CHAIN_ID): Promise<void> {
   if (!window.ethereum) {
-    throw new Error("MetaMask chưa được cài đặt.");
+    throw new Error("MetaMask is not installed.");
   }
 
   const hexChainId = toHexChainId(targetChainId);
@@ -183,7 +183,7 @@ export async function switchNetwork(targetChainId: number = EXPECTED_CHAIN_ID): 
   } catch (err) {
     const code = extractErrorCode(err);
     if (code === 4001) {
-      throw new Error("Bạn đã hủy yêu cầu chuyển mạng trong MetaMask.");
+      throw new Error("You cancelled the network switch request in MetaMask.");
     }
 
     const networkConfig = SUPPORTED_NETWORKS[targetChainId];
@@ -207,17 +207,17 @@ export async function switchNetwork(targetChainId: number = EXPECTED_CHAIN_ID): 
       } catch (addErr) {
         const addCode = extractErrorCode(addErr);
         if (addCode === 4001) {
-          throw new Error("Bạn đã hủy yêu cầu thêm mạng mới trong MetaMask.");
+          throw new Error("You cancelled adding the new network in MetaMask.");
         }
         throw addErr instanceof Error
           ? addErr
-          : new Error(`Không thể thêm mạng ${networkConfig.chainName} vào MetaMask.`);
+          : new Error(`Unable to add network ${networkConfig.chainName} to MetaMask.`);
       }
     }
 
     throw err instanceof Error
       ? err
-      : new Error(`Không thể chuyển sang mạng ${getNetworkName(targetChainId)}.`);
+      : new Error(`Unable to switch to network ${getNetworkName(targetChainId)}.`);
   }
 }
 

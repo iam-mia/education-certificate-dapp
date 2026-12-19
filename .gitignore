@@ -14,6 +14,7 @@ contracts/cache/
 contracts/types/
 contracts/typechain-types/
 contracts/ignition/deployments/
+contracts/demo-pdfs/
 
 # Frontend build output
 frontend/dist/

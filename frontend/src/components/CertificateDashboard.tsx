@@ -1,55 +1,33 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { useLanguage } from "../hooks/useLanguage";
 import {
+  buildCertificateSummaries,
   CONTRACT_ADDRESS,
-  getCertificateHistory,
   getStats,
-  REVOKE_REASON_LABELS,
+  queryAllCertificateEvents,
 } from "../services/contractService";
 import { EXPECTED_CHAIN_ID, getExplorerTxUrl, getNetworkName } from "../services/walletService";
-import type { CertificateStats, PaginatedCertificateHistory } from "../types/certificate";
-import { formatIssueDate, shortenAddress } from "../utils/formatters";
+import type { CertificateEventLog, CertificateStats } from "../types/certificate";
+import { formatDateTime, shortenAddress } from "../utils/formatters";
+import { formatFriendlyRpcError } from "../utils/rpcErrors";
 
 const DEFAULT_PAGE_SIZE = 8;
 
-const EMPTY_HISTORY: PaginatedCertificateHistory = {
-  items: [],
-  page: 1,
-  pageSize: DEFAULT_PAGE_SIZE,
-  totalItems: 0,
-  totalPages: 1,
-};
-
-function formatEventDateTime(unixTimestampSeconds?: number): string {
-  if (!unixTimestampSeconds) {
-    return "N/A";
-  }
-  const date = new Date(unixTimestampSeconds * 1000);
-  if (Number.isNaN(date.getTime())) {
-    return formatIssueDate(unixTimestampSeconds);
-  }
-  return date.toLocaleString("vi-VN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
+type DashboardTab = "certificates" | "events";
 
 export function CertificateDashboard() {
+  const { lang, t } = useLanguage();
   const isConfigured = Boolean(CONTRACT_ADDRESS);
 
+  const [activeTab, setActiveTab] = useState<DashboardTab>("certificates");
   const [stats, setStats] = useState<CertificateStats | null>(null);
-  const [history, setHistory] = useState<PaginatedCertificateHistory>(EMPTY_HISTORY);
-  const [page, setPage] = useState(1);
+  const [allEvents, setAllEvents] = useState<CertificateEventLog[]>([]);
+  const [certPage, setCertPage] = useState(1);
+  const [eventPage, setEventPage] = useState(1);
   const [refreshTick, setRefreshTick] = useState(0);
   const [isLoading, setIsLoading] = useState(isConfigured);
-  const [errorMessage, setErrorMessage] = useState<string | null>(
-    isConfigured
-      ? null
-      : "Chưa cấu hình VITE_CONTRACT_ADDRESS trong frontend/.env nên chưa thể tải dữ liệu on-chain."
-  );
+  const [rpcError, setRpcError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isConfigured) {
@@ -60,25 +38,19 @@ export function CertificateDashboard() {
 
     const loadDashboardData = async () => {
       try {
-        const [nextStats, nextHistory] = await Promise.all([
+        const [nextStats, nextEvents] = await Promise.all([
           getStats(),
-          getCertificateHistory(undefined, {
-            page,
-            pageSize: DEFAULT_PAGE_SIZE,
-          }),
+          queryAllCertificateEvents(),
         ]);
 
         if (isCancelled) return;
         setStats(nextStats);
-        setHistory(nextHistory);
-        setErrorMessage(null);
+        setAllEvents(nextEvents);
+        setRpcError(null);
       } catch (err) {
         if (isCancelled) return;
-        const message =
-          err instanceof Error
-            ? err.message
-            : "Không thể kết nối tới blockchain RPC node để tải thống kê và lịch sử sự kiện.";
-        setErrorMessage(message);
+        const message = err instanceof Error ? err.message : "__RPC_FALLBACK__";
+        setRpcError(message);
       } finally {
         if (!isCancelled) {
           setIsLoading(false);
@@ -91,30 +63,69 @@ export function CertificateDashboard() {
     return () => {
       isCancelled = true;
     };
-  }, [isConfigured, page, refreshTick]);
+  }, [isConfigured, refreshTick]);
+
+  const errorMessage = !isConfigured
+    ? t.dashboard.notConfigured
+    : rpcError
+      ? formatFriendlyRpcError(
+          rpcError === "__RPC_FALLBACK__" ? "" : rpcError,
+          t,
+          t.dashboard.rpcFallbackError
+        )
+      : null;
+
+  const certificateSummaries = useMemo(
+    () => buildCertificateSummaries(allEvents),
+    [allEvents]
+  );
+
+  const certTotalPages = Math.max(1, Math.ceil(certificateSummaries.length / DEFAULT_PAGE_SIZE));
+  const safeCertPage = Math.min(certPage, certTotalPages);
+  const paginatedCertificates = certificateSummaries.slice(
+    (safeCertPage - 1) * DEFAULT_PAGE_SIZE,
+    safeCertPage * DEFAULT_PAGE_SIZE
+  );
+
+  const eventTotalPages = Math.max(1, Math.ceil(allEvents.length / DEFAULT_PAGE_SIZE));
+  const safeEventPage = Math.min(eventPage, eventTotalPages);
+  const paginatedEvents = allEvents.slice(
+    (safeEventPage - 1) * DEFAULT_PAGE_SIZE,
+    safeEventPage * DEFAULT_PAGE_SIZE
+  );
+
+  const currentPage = activeTab === "certificates" ? safeCertPage : safeEventPage;
+  const currentTotalPages = activeTab === "certificates" ? certTotalPages : eventTotalPages;
+  const currentTotalItems =
+    activeTab === "certificates" ? certificateSummaries.length : allEvents.length;
+  const currentDisplayedCount =
+    activeTab === "certificates" ? paginatedCertificates.length : paginatedEvents.length;
 
   const handleRefresh = () => {
     if (!isConfigured) return;
     setIsLoading(true);
-    setErrorMessage(null);
+    setRpcError(null);
     setRefreshTick((prev) => prev + 1);
   };
 
   const handlePageChange = (nextPage: number) => {
-    if (nextPage === page || nextPage < 1 || nextPage > history.totalPages) {
+    if (nextPage < 1 || nextPage > currentTotalPages) {
       return;
     }
-    setIsLoading(true);
-    setPage(nextPage);
+    if (activeTab === "certificates") {
+      setCertPage(nextPage);
+    } else {
+      setEventPage(nextPage);
+    }
   };
 
   return (
-    <section className="mb-4" aria-label="On-chain certificate statistics and history">
+    <section className="mb-4" aria-label={t.dashboard.title}>
       <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div>
-          <h2 className="h4 fw-bold mb-0">Thống kê On-Chain</h2>
+          <h2 className="h4 fw-bold mb-0">{t.dashboard.title}</h2>
           <p className="text-muted small mb-0">
-            Dữ liệu trực tiếp từ smart contract trên mạng {getNetworkName(EXPECTED_CHAIN_ID)} (Chain ID {EXPECTED_CHAIN_ID})
+            {t.dashboard.subtitle(getNetworkName(EXPECTED_CHAIN_ID), EXPECTED_CHAIN_ID)}
           </p>
         </div>
 
@@ -124,14 +135,17 @@ export function CertificateDashboard() {
           onClick={handleRefresh}
           disabled={!isConfigured || isLoading}
         >
-          {isLoading ? "Đang tải..." : "Làm mới dữ liệu"}
+          {isLoading ? t.dashboard.loadingData : t.dashboard.refreshData}
         </button>
       </div>
 
       {errorMessage && (
-        <div className="alert alert-warning d-flex justify-content-between align-items-center gap-2 mb-3" role="alert">
+        <div
+          className="alert alert-warning d-flex justify-content-between align-items-center gap-2 mb-3"
+          role="alert"
+        >
           <div className="small mb-0">
-            <strong>Lưu ý kết nối On-Chain:</strong> {errorMessage}
+            <strong>{t.dashboard.connectionNote}</strong> {errorMessage}
           </div>
         </div>
       )}
@@ -142,14 +156,12 @@ export function CertificateDashboard() {
           <div className="card h-100 border-primary border-opacity-25 shadow-sm">
             <div className="card-body">
               <div className="text-uppercase small fw-semibold text-primary mb-1">
-                Tổng đã cấp
+                {t.dashboard.statIssuedTitle}
               </div>
               <div className="display-6 fw-bold text-primary">
                 {isLoading && !stats ? "…" : (stats?.issued ?? 0)}
               </div>
-              <div className="text-muted small mt-1">
-                Tổng số chứng chỉ đã được ghi nhận trên blockchain
-              </div>
+              <div className="text-muted small mt-1">{t.dashboard.statIssuedDesc}</div>
             </div>
           </div>
         </div>
@@ -158,14 +170,12 @@ export function CertificateDashboard() {
           <div className="card h-100 border-danger border-opacity-25 shadow-sm">
             <div className="card-body">
               <div className="text-uppercase small fw-semibold text-danger mb-1">
-                Đã thu hồi
+                {t.dashboard.statRevokedTitle}
               </div>
               <div className="display-6 fw-bold text-danger">
                 {isLoading && !stats ? "…" : (stats?.revoked ?? 0)}
               </div>
-              <div className="text-muted small mt-1">
-                Số chứng chỉ đã bị thu hồi (vẫn lưu lịch sử bất biến)
-              </div>
+              <div className="text-muted small mt-1">{t.dashboard.statRevokedDesc}</div>
             </div>
           </div>
         </div>
@@ -174,165 +184,318 @@ export function CertificateDashboard() {
           <div className="card h-100 border-success border-opacity-25 shadow-sm">
             <div className="card-body">
               <div className="text-uppercase small fw-semibold text-success mb-1">
-                Đang hiệu lực
+                {t.dashboard.statActiveTitle}
               </div>
               <div className="display-6 fw-bold text-success">
                 {isLoading && !stats ? "…" : (stats?.active ?? 0)}
               </div>
-              <div className="text-muted small mt-1">
-                Chứng chỉ hợp lệ đang hoạt động (Tổng đã cấp − Đã thu hồi)
-              </div>
+              <div className="text-muted small mt-1">{t.dashboard.statActiveDesc}</div>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Recent Event History Table with Pagination */}
+      {/* Tabbed Certificates / Audit Log Card */}
       <div className="card shadow-sm">
         <div className="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
-          <div>
-            <h3 className="h5 fw-semibold mb-0">Lịch sử sự kiện gần đây</h3>
-            <span className="text-muted small">
-              Event logs <code>CertificateIssued</code> &amp; <code>CertificateRevoked</code>
-            </span>
+          <div className="btn-group" role="tablist" aria-label="Dashboard table views">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "certificates"}
+              className={`btn btn-sm fw-semibold ${
+                activeTab === "certificates" ? "btn-primary" : "btn-outline-primary"
+              }`}
+              onClick={() => setActiveTab("certificates")}
+            >
+              {t.dashboard.tabCertificates}{" "}
+              <span className="badge text-bg-light text-dark ms-1">
+                {certificateSummaries.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "events"}
+              className={`btn btn-sm fw-semibold ${
+                activeTab === "events" ? "btn-primary" : "btn-outline-primary"
+              }`}
+              onClick={() => setActiveTab("events")}
+            >
+              {t.dashboard.tabEvents}{" "}
+              <span className="badge text-bg-light text-dark ms-1">{allEvents.length}</span>
+            </button>
           </div>
-          <span className="badge text-bg-secondary">
-            {history.totalItems} sự kiện
+
+          <span className="text-muted small">
+            {activeTab === "certificates" ? (
+              <>{t.dashboard.tabCertificatesHint}</>
+            ) : (
+              <>
+                {t.dashboard.tabEventsHintPrefix} <code>CertificateIssued</code> &amp;{" "}
+                <code>CertificateRevoked</code>
+              </>
+            )}
           </span>
         </div>
 
         <div className="table-responsive">
-          <table className="table table-hover align-middle mb-0">
-            <thead className="table-light">
-              <tr>
-                <th scope="col">Sự kiện</th>
-                <th scope="col">Mã chứng chỉ</th>
-                <th scope="col">Người thực hiện</th>
-                <th scope="col">Thời gian / Block</th>
-                <th scope="col">Transaction</th>
-                <th scope="col" className="text-end">
-                  Thao tác
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {isLoading && history.items.length === 0 ? (
+          {activeTab === "certificates" ? (
+            <table className="table table-hover align-middle mb-0">
+              <thead className="table-light">
                 <tr>
-                  <td colSpan={6} className="text-center py-4 text-muted">
-                    Đang tải lịch sử sự kiện từ blockchain...
-                  </td>
+                  <th scope="col">{t.dashboard.colCurrentStatus}</th>
+                  <th scope="col">{t.dashboard.colCertId}</th>
+                  <th scope="col">{t.dashboard.colIssuer}</th>
+                  <th scope="col">{t.dashboard.colLatestUpdate}</th>
+                  <th scope="col">{t.dashboard.colTransaction}</th>
+                  <th scope="col" className="text-end">
+                    {t.dashboard.colOperations}
+                  </th>
                 </tr>
-              ) : history.items.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="text-center py-4 text-muted">
-                    Chưa có sự kiện cấp phát hoặc thu hồi nào được ghi nhận.
-                  </td>
-                </tr>
-              ) : (
-                history.items.map((event) => {
-                  const isIssued = event.eventName === "CertificateIssued";
-                  const detailUrl = `/certificate/${encodeURIComponent(event.certId)}`;
-                  const explorerUrl = getExplorerTxUrl(event.transactionHash);
+              </thead>
+              <tbody>
+                {isLoading && paginatedCertificates.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="text-center py-4 text-muted">
+                      {t.dashboard.loadingCertificates}
+                    </td>
+                  </tr>
+                ) : paginatedCertificates.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="text-center py-4 text-muted">
+                      {t.dashboard.emptyCertificates}
+                    </td>
+                  </tr>
+                ) : (
+                  paginatedCertificates.map((cert) => {
+                    const isActive = cert.status === "active";
+                    const detailUrl = `/certificate/${encodeURIComponent(cert.certId)}`;
+                    const explorerUrl = getExplorerTxUrl(cert.latestTransactionHash);
 
-                  return (
-                    <tr key={`${event.transactionHash}-${event.logIndex ?? event.certId}-${event.eventName}`}>
-                      <td>
-                        <span
-                          className={`badge ${isIssued ? "text-bg-success" : "text-bg-danger"}`}
-                        >
-                          {isIssued ? "Đã cấp" : "Đã thu hồi"}
-                        </span>
-                        {!isIssued && event.reasonCode ? (
-                          <div className="small text-muted mt-1">
-                            {REVOKE_REASON_LABELS[event.reasonCode] ?? `Reason #${event.reasonCode}`}
-                          </div>
-                        ) : null}
-                        {isIssued && event.replacesCertId ? (
-                          <div className="small text-muted mt-1">
-                            Cấp lại thay thế: <code>{event.replacesCertId}</code>
-                          </div>
-                        ) : null}
-                      </td>
-
-                      <td>
-                        <Link to={detailUrl} className="fw-semibold font-monospace text-decoration-none">
-                          {event.certId}
-                        </Link>
-                      </td>
-
-                      <td className="font-monospace small" title={event.actor ?? ""}>
-                        {event.actor ? shortenAddress(event.actor) : "N/A"}
-                      </td>
-
-                      <td className="small">
-                        <div>{formatEventDateTime(event.timestamp)}</div>
-                        <div className="text-muted">Block #{event.blockNumber}</div>
-                      </td>
-
-                      <td className="font-monospace small">
-                        {explorerUrl ? (
-                          <a
-                            href={explorerUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            title={event.transactionHash}
+                    return (
+                      <tr key={cert.certId}>
+                        <td>
+                          <span
+                            className={`badge ${isActive ? "text-bg-success" : "text-bg-danger"}`}
                           >
-                            {shortenAddress(event.transactionHash, 6)}
-                          </a>
-                        ) : (
-                          <span title={event.transactionHash}>
-                            {shortenAddress(event.transactionHash, 6)}
+                            {isActive ? t.dashboard.badgeActive : t.dashboard.badgeRevoked}
                           </span>
-                        )}
-                      </td>
+                          {!isActive && cert.reasonCode ? (
+                            <div className="small text-muted mt-1">
+                              {t.revokeReasons[cert.reasonCode] ?? `#${cert.reasonCode}`}
+                            </div>
+                          ) : null}
+                          {cert.replacesCertId ? (
+                            <div className="small text-muted mt-1">
+                              {t.dashboard.replacesPrefix} <code>{cert.replacesCertId}</code>
+                            </div>
+                          ) : null}
+                        </td>
 
-                      <td className="text-end">
-                        <Link to={detailUrl} className="btn btn-outline-primary btn-sm">
-                          Xem chi tiết
-                        </Link>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                        <td>
+                          <Link
+                            to={detailUrl}
+                            className="fw-semibold font-monospace text-decoration-none"
+                          >
+                            {cert.certId}
+                          </Link>
+                        </td>
+
+                        <td className="font-monospace small" title={cert.issuer}>
+                          {cert.issuer ? shortenAddress(cert.issuer) : t.common.na}
+                        </td>
+
+                        <td className="small">
+                          <div>
+                            {isActive
+                              ? formatDateTime(cert.issuedAt, lang)
+                              : formatDateTime(cert.revokedAt, lang)}
+                          </div>
+                          <div className="text-muted">
+                            {isActive
+                              ? t.dashboard.issuedAtBlock(cert.latestBlockNumber)
+                              : t.dashboard.revokedAtBlock(cert.latestBlockNumber)}
+                          </div>
+                        </td>
+
+                        <td className="font-monospace small">
+                          {explorerUrl ? (
+                            <a
+                              href={explorerUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={cert.latestTransactionHash}
+                            >
+                              {shortenAddress(cert.latestTransactionHash, 6)}
+                            </a>
+                          ) : (
+                            <span title={cert.latestTransactionHash}>
+                              {shortenAddress(cert.latestTransactionHash, 6)}
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="text-end">
+                          <Link to={detailUrl} className="btn btn-outline-primary btn-sm">
+                            {t.common.viewDetail}
+                          </Link>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          ) : (
+            <table className="table table-hover align-middle mb-0">
+              <thead className="table-light">
+                <tr>
+                  <th scope="col">{t.dashboard.colAction}</th>
+                  <th scope="col">{t.dashboard.colCertId}</th>
+                  <th scope="col">{t.dashboard.colActor}</th>
+                  <th scope="col">{t.dashboard.colTimeBlock}</th>
+                  <th scope="col">{t.dashboard.colTransaction}</th>
+                  <th scope="col" className="text-end">
+                    {t.dashboard.colOperations}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {isLoading && paginatedEvents.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="text-center py-4 text-muted">
+                      {t.dashboard.loadingEvents}
+                    </td>
+                  </tr>
+                ) : paginatedEvents.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="text-center py-4 text-muted">
+                      {t.dashboard.emptyEvents}
+                    </td>
+                  </tr>
+                ) : (
+                  paginatedEvents.map((event) => {
+                    const isIssued = event.eventName === "CertificateIssued";
+                    const detailUrl = `/certificate/${encodeURIComponent(event.certId)}`;
+                    const explorerUrl = getExplorerTxUrl(event.transactionHash);
+
+                    return (
+                      <tr
+                        key={`${event.transactionHash}-${event.logIndex ?? event.certId}-${event.eventName}`}
+                      >
+                        <td>
+                          <span
+                            className={`badge ${isIssued ? "text-bg-success" : "text-bg-danger"}`}
+                          >
+                            {isIssued
+                              ? t.dashboard.badgeIssuedAction
+                              : t.dashboard.badgeRevokedAction}
+                          </span>
+                          {!isIssued && event.reasonCode ? (
+                            <div className="small text-muted mt-1">
+                              {t.revokeReasons[event.reasonCode] ?? `#${event.reasonCode}`}
+                            </div>
+                          ) : null}
+                          {isIssued && event.replacesCertId ? (
+                            <div className="small text-muted mt-1">
+                              {t.dashboard.replacesPrefix} <code>{event.replacesCertId}</code>
+                            </div>
+                          ) : null}
+                        </td>
+
+                        <td>
+                          <Link
+                            to={detailUrl}
+                            className="fw-semibold font-monospace text-decoration-none"
+                          >
+                            {event.certId}
+                          </Link>
+                        </td>
+
+                        <td className="font-monospace small" title={event.actor ?? ""}>
+                          {event.actor ? shortenAddress(event.actor) : t.common.na}
+                        </td>
+
+                        <td className="small">
+                          <div>{formatDateTime(event.timestamp, lang)}</div>
+                          <div className="text-muted">
+                            {t.dashboard.blockPrefix(event.blockNumber)}
+                          </div>
+                        </td>
+
+                        <td className="font-monospace small">
+                          {explorerUrl ? (
+                            <a
+                              href={explorerUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={event.transactionHash}
+                            >
+                              {shortenAddress(event.transactionHash, 6)}
+                            </a>
+                          ) : (
+                            <span title={event.transactionHash}>
+                              {shortenAddress(event.transactionHash, 6)}
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="text-end">
+                          <Link to={detailUrl} className="btn btn-outline-primary btn-sm">
+                            {t.common.viewDetail}
+                          </Link>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          )}
         </div>
 
-        {history.totalItems > 0 && (
+        {currentTotalItems > 0 && (
           <div className="card-footer bg-white d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
             <div className="small text-muted">
-              Trang <strong>{history.page}</strong> / {history.totalPages} (Hiển thị{" "}
-              {history.items.length} / {history.totalItems} sự kiện)
+              <strong>{t.common.pageOf(currentPage, currentTotalPages)}</strong> (
+              {t.common.showingCount(
+                currentDisplayedCount,
+                currentTotalItems,
+                activeTab === "certificates"
+                  ? t.dashboard.unitCertificates
+                  : t.dashboard.unitEvents
+              )}
+              )
             </div>
 
-            <nav aria-label="Event history pagination">
+            <nav aria-label="Dashboard pagination">
               <ul className="pagination pagination-sm mb-0">
-                <li className={`page-item ${history.page <= 1 || isLoading ? "disabled" : ""}`}>
+                <li className={`page-item ${currentPage <= 1 || isLoading ? "disabled" : ""}`}>
                   <button
                     type="button"
                     className="page-link"
-                    onClick={() => handlePageChange(history.page - 1)}
-                    disabled={history.page <= 1 || isLoading}
+                    onClick={() => handlePageChange(currentPage - 1)}
+                    disabled={currentPage <= 1 || isLoading}
                   >
-                    Trước
+                    {t.common.previous}
                   </button>
                 </li>
                 <li className="page-item active" aria-current="page">
-                  <span className="page-link">{history.page}</span>
+                  <span className="page-link">{currentPage}</span>
                 </li>
                 <li
                   className={`page-item ${
-                    history.page >= history.totalPages || isLoading ? "disabled" : ""
+                    currentPage >= currentTotalPages || isLoading ? "disabled" : ""
                   }`}
                 >
                   <button
                     type="button"
                     className="page-link"
-                    onClick={() => handlePageChange(history.page + 1)}
-                    disabled={history.page >= history.totalPages || isLoading}
+                    onClick={() => handlePageChange(currentPage + 1)}
+                    disabled={currentPage >= currentTotalPages || isLoading}
                   >
-                    Sau
+                    {t.common.next}
                   </button>
                 </li>
               </ul>

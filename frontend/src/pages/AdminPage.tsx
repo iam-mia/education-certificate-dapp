@@ -1,7 +1,9 @@
 import { useState, type ChangeEvent, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { isAddress } from "ethers";
+import { useLanguage } from "../hooks/useLanguage";
 import { useWallet } from "../hooks/useWallet";
+import type { Translations } from "../i18n/translations";
 import {
   CONTRACT_ADDRESS,
   EXPECTED_CHAIN_ID,
@@ -14,18 +16,16 @@ import {
   revokeCertificate,
   revokeIssuerRole,
 } from "../services/contractService";
+import { getNetworkName } from "../services/walletService";
+import { computeFileSha256 } from "../utils/hashUtils";
 import {
   downloadCertificatePdf,
   generateCertificatePdf,
   type GeneratedCertificatePdf,
 } from "../utils/pdfGenerator";
+import { formatFriendlyRpcError } from "../utils/rpcErrors";
 
-const REVOKE_REASON_LABELS: Record<number, string> = {
-  1: "Sai thông tin",
-  2: "Gian lận",
-  3: "Sai thẩm quyền",
-  4: "Khác",
-};
+const REVOKE_REASON_CODES = [1, 2, 3, 4] as const;
 
 interface CsvCertificateRow {
   lineNumber: number;
@@ -75,7 +75,7 @@ function parseCsvLine(line: string): string[] {
   return fields;
 }
 
-function parseCertificatesCsv(csvText: string): CsvCertificateRow[] {
+function parseCertificatesCsv(csvText: string, t: Translations): CsvCertificateRow[] {
   const cleaned = csvText.replace(/^\uFEFF/, "");
   const rawLines = cleaned.split(/\r?\n/);
   const rows: CsvCertificateRow[] = [];
@@ -115,18 +115,18 @@ function parseCertificatesCsv(csvText: string): CsvCertificateRow[] {
 
     const errors: string[] = [];
     if (!certId) {
-      errors.push("Thiếu Certificate ID");
+      errors.push(t.admin.csvErrMissingId);
     }
     if (!studentName) {
-      errors.push("Thiếu tên sinh viên");
+      errors.push(t.admin.csvErrMissingStudent);
     }
     if (!courseName) {
-      errors.push("Thiếu tên khóa học");
+      errors.push(t.admin.csvErrMissingCourse);
     }
     if (certId) {
       const firstSeenLine = seenIds.get(certId);
       if (firstSeenLine !== undefined) {
-        errors.push(`Trùng Certificate ID với dòng ${firstSeenLine}`);
+        errors.push(t.admin.csvErrDuplicateId(firstSeenLine));
       } else {
         seenIds.set(certId, lineNumber);
       }
@@ -165,8 +165,8 @@ function downloadSampleCsv(): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Giao dịch thất bại.";
+function getErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
 }
 
 function getErrorDetails(error: unknown): string {
@@ -211,65 +211,92 @@ function isUserCancelledTransaction(error: unknown): boolean {
   );
 }
 
-function getTransactionErrorMessage(error: unknown): string {
+function getTransactionErrorMessage(error: unknown, t: Translations): string {
   if (isUserCancelledTransaction(error)) {
-    return "Bạn đã hủy giao dịch trong MetaMask.";
+    return t.admin.txErrCancelled;
   }
 
   const details = getErrorDetails(error);
   if (details.includes("certificate already exists")) {
-    return "Mã văn bằng đã tồn tại trên blockchain.";
+    return t.admin.txErrCertExists;
   }
   if (details.includes("document hash already used")) {
-    return "Mã băm SHA-256 của file PDF này đã được đăng ký trước đó.";
+    return t.admin.txErrHashUsed;
   }
   if (details.includes("certificate id cannot be empty")) {
-    return "Mã văn bằng không được để trống.";
+    return t.admin.txErrEmptyCertId;
   }
   if (details.includes("document hash cannot be empty")) {
-    return "Mã băm tài liệu không hợp lệ.";
+    return t.admin.txErrEmptyHash;
   }
   if (details.includes("replaced certificate not found")) {
-    return "Không tìm thấy mã văn bằng cũ cần thay thế.";
+    return t.admin.txErrReplacedNotFound;
   }
   if (details.includes("replaced certificate not revoked")) {
-    return "Văn bằng cũ chưa bị thu hồi nên chưa thể cấp lại.";
+    return t.admin.txErrReplacedNotRevoked;
   }
   if (details.includes("batch exceeds maximum size")) {
-    return `Số lượng văn bằng vượt quá giới hạn tối đa ${MAX_BATCH_SIZE} mỗi giao dịch.`;
+    return t.admin.txErrBatchLimit(MAX_BATCH_SIZE);
   }
   if (details.includes("certificate already revoked")) {
-    return "Văn bằng đã được thu hồi trước đó.";
+    return t.admin.txErrAlreadyRevoked;
   }
   if (details.includes("certificate not found")) {
-    return "Không tìm thấy văn bằng.";
+    return t.admin.txErrCertNotFound;
   }
   if (details.includes("invalid reason code")) {
-    return "Mã lý do thu hồi không hợp lệ.";
+    return t.admin.txErrInvalidReason;
   }
   if (
     details.includes("accesscontrolunauthorizedaccount") ||
     details.includes("not authorized to revoke") ||
     details.includes("missing role")
   ) {
-    return "Ví hiện tại không có đủ quyền để thực hiện giao dịch này.";
+    return t.admin.txErrUnauthorized;
   }
   if (details.includes("insufficient funds")) {
-    return "Ví không đủ ETH để trả phí giao dịch.";
+    return t.admin.txErrInsufficientFunds;
+  }
+  if (
+    details.includes("nonce too high") ||
+    details.includes("nonce has already been used") ||
+    details.includes("nonce too low")
+  ) {
+    return t.admin.txErrNonceMismatch;
+  }
+  if (
+    details.includes("bad_data") ||
+    details.includes("could not decode result data") ||
+    details.includes('value="0x"')
+  ) {
+    return t.admin.txErrContractMissing;
+  }
+  if (
+    details.includes("failed to fetch") ||
+    details.includes("network error") ||
+    details.includes("econnrefused") ||
+    details.includes("could not detect network") ||
+    details.includes("timeout")
+  ) {
+    return t.admin.txErrRpcOffline;
   }
 
-  return getErrorMessage(error);
+  return getErrorMessage(error, t.admin.txErrDefault);
 }
 
 export function AdminPage() {
+  const { t } = useLanguage();
   const wallet = useWallet();
 
   // Single issuance state (Member 1)
+  const [singleIssueMode, setSingleIssueMode] = useState<"generate" | "upload">("generate");
   const [issueCertId, setIssueCertId] = useState("");
   const [issueStudentName, setIssueStudentName] = useState("");
   const [issueCourseName, setIssueCourseName] = useState("");
   const [issueDate, setIssueDate] = useState(getTodayIsoDate);
   const [issueReplacesId, setIssueReplacesId] = useState("");
+  const [uploadedPdfName, setUploadedPdfName] = useState<string | null>(null);
+  const [uploadedPdfHash, setUploadedPdfHash] = useState<string | null>(null);
   const [isIssuing, setIsIssuing] = useState(false);
   const [issueStatusText, setIssueStatusText] = useState<string | null>(null);
   const [generatedSinglePdf, setGeneratedSinglePdf] =
@@ -314,9 +341,10 @@ export function AdminPage() {
   >(null);
 
   const hasConnectedWallet = Boolean(wallet.address);
-  const canIssue = hasConnectedWallet && wallet.isIssuer && !wallet.isCheckingRoles;
-  const canRevoke = hasConnectedWallet && (wallet.isAdmin || wallet.isIssuer);
-  const canManageRoles = hasConnectedWallet && wallet.isAdmin && !wallet.isCheckingRoles;
+  const isReadyOnNetwork = hasConnectedWallet && !wallet.isWrongNetwork && !wallet.isCheckingRoles;
+  const canIssue = isReadyOnNetwork && wallet.isIssuer;
+  const canRevoke = isReadyOnNetwork && (wallet.isAdmin || wallet.isIssuer);
+  const canManageRoles = isReadyOnNetwork && wallet.isAdmin;
 
   const validCsvRows = csvRows.filter((row) => !row.error);
   const errorCsvRows = csvRows.filter((row) => Boolean(row.error));
@@ -327,28 +355,24 @@ export function AdminPage() {
 
   const verifyTransactionNetwork = async (signer: Awaited<ReturnType<typeof wallet.getSigner>>) => {
     if (!CONTRACT_ADDRESS) {
-      throw new Error("Chưa cấu hình VITE_CONTRACT_ADDRESS.");
+      throw new Error(t.admin.errNoContractAddress);
     }
     if (!Number.isInteger(EXPECTED_CHAIN_ID)) {
-      throw new Error("VITE_CHAIN_ID không hợp lệ.");
+      throw new Error(t.admin.errInvalidChainId);
     }
     if (!signer.provider) {
-      throw new Error("Không thể đọc mạng từ ví MetaMask.");
+      throw new Error(t.admin.errReadWalletNetwork);
     }
 
     const network = await signer.provider.getNetwork();
     const actualChainId = Number(network.chainId);
     if (actualChainId !== EXPECTED_CHAIN_ID) {
-      throw new Error(
-        `Sai mạng: ví đang ở chain ID ${actualChainId}, cần chuyển về chain ID ${EXPECTED_CHAIN_ID}.`
-      );
+      throw new Error(t.admin.errWrongChain(actualChainId, EXPECTED_CHAIN_ID));
     }
 
     const code = await signer.provider.getCode(CONTRACT_ADDRESS);
     if (code === "0x") {
-      throw new Error(
-        `Không tìm thấy contract tại ${CONTRACT_ADDRESS} trên chain ID ${actualChainId}. Kiểm tra cấu hình địa chỉ contract.`
-      );
+      throw new Error(t.admin.errNoContractCode(CONTRACT_ADDRESS, actualChainId));
     }
   };
 
@@ -357,13 +381,13 @@ export function AdminPage() {
     if (!issueCertId.trim() || !issueStudentName.trim() || !issueCourseName.trim()) {
       setIssueFeedback({
         ok: false,
-        message: "Vui lòng nhập đầy đủ Certificate ID, Tên sinh viên và Khóa học.",
+        message: t.admin.errEnterAllFields,
       });
       return;
     }
 
     setIsIssuing(true);
-    setIssueStatusText("Đang tạo PDF + mã QR và tính SHA-256...");
+    setIssueStatusText(t.admin.statusGeneratingPdf);
     try {
       const generated = await generateCertificatePdf({
         certId: issueCertId,
@@ -376,13 +400,51 @@ export function AdminPage() {
       downloadCertificatePdf(generated);
       setIssueFeedback({
         ok: true,
-        message: `Đã tạo và tải PDF mẫu (${generated.fileName}). Bạn có thể kiểm tra trước khi ký lên blockchain.`,
+        message: t.admin.msgPreviewGenerated(generated.fileName),
       });
     } catch (error) {
-      setIssueFeedback({ ok: false, message: getErrorMessage(error) });
+      setIssueFeedback({ ok: false, message: getErrorMessage(error, t.admin.txErrDefault) });
     } finally {
       setIsIssuing(false);
       setIssueStatusText(null);
+    }
+  };
+
+  const handleExistingPdfChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    setIssueFeedback(null);
+    const file = event.target.files?.[0];
+    if (!file) {
+      setUploadedPdfName(null);
+      setUploadedPdfHash(null);
+      return;
+    }
+
+    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      setUploadedPdfName(null);
+      setUploadedPdfHash(null);
+      setIssueFeedback({
+        ok: false,
+        message: t.admin.errInvalidPdfFile,
+      });
+      event.target.value = "";
+      return;
+    }
+
+    try {
+      setIssueStatusText(t.admin.statusHashingPdf);
+      const hash = await computeFileSha256(file);
+      setUploadedPdfName(file.name);
+      setUploadedPdfHash(hash);
+    } catch (error) {
+      setUploadedPdfName(null);
+      setUploadedPdfHash(null);
+      setIssueFeedback({
+        ok: false,
+        message: formatFriendlyRpcError(error, t, t.admin.txErrDefault),
+      });
+    } finally {
+      setIssueStatusText(null);
+      event.target.value = "";
     }
   };
 
@@ -395,46 +457,73 @@ export function AdminPage() {
     const trimmedCourse = issueCourseName.trim();
     const trimmedReplaces = issueReplacesId.trim();
 
-    if (!trimmedCertId || !trimmedStudent || !trimmedCourse) {
+    if (!trimmedCertId) {
       setIssueFeedback({
         ok: false,
-        message: "Vui lòng nhập đầy đủ Certificate ID, Tên sinh viên và Khóa học.",
+        message: t.admin.errEnterCertId,
+      });
+      return;
+    }
+
+    if (singleIssueMode === "generate" && (!trimmedStudent || !trimmedCourse)) {
+      setIssueFeedback({
+        ok: false,
+        message: t.admin.errEnterAllFields,
+      });
+      return;
+    }
+
+    if (singleIssueMode === "upload" && !uploadedPdfHash) {
+      setIssueFeedback({
+        ok: false,
+        message: t.admin.errSelectExistingPdf,
       });
       return;
     }
 
     setIsIssuing(true);
     try {
-      setIssueStatusText("Đang tạo PDF + mã QR và tính SHA-256...");
-      const generated = await generateCertificatePdf({
-        certId: trimmedCertId,
-        studentName: trimmedStudent,
-        courseName: trimmedCourse,
-        issueDate,
-        replacesCertId: trimmedReplaces,
-      });
-      setGeneratedSinglePdf(generated);
+      let documentHash = uploadedPdfHash ?? "";
+      let generated: GeneratedCertificatePdf | null = null;
 
-      setIssueStatusText("Đang chờ xác nhận giao dịch trên MetaMask...");
+      if (singleIssueMode === "generate") {
+        setIssueStatusText(t.admin.statusGeneratingPdf);
+        generated = await generateCertificatePdf({
+          certId: trimmedCertId,
+          studentName: trimmedStudent,
+          courseName: trimmedCourse,
+          issueDate,
+          replacesCertId: trimmedReplaces,
+        });
+        setGeneratedSinglePdf(generated);
+        documentHash = generated.documentHash;
+      }
+
+      setIssueStatusText(t.admin.statusWaitingMetaMask);
       const signer = await wallet.getSigner();
       await verifyTransactionNetwork(signer);
 
       const txHash = await issueCertificate(
         signer,
-        generated.certId,
-        generated.documentHash,
+        trimmedCertId,
+        documentHash,
         trimmedReplaces
       );
 
-      downloadCertificatePdf(generated);
+      if (generated) {
+        downloadCertificatePdf(generated);
+      }
+
       setIssueFeedback({
         ok: true,
-        message: `Cấp phát thành công văn bằng ${generated.certId} và đã tự động tải PDF (${generated.fileName}).`,
+        message: generated
+          ? t.admin.msgIssuedGenerated(generated.certId, generated.fileName)
+          : t.admin.msgIssuedUploaded(trimmedCertId, uploadedPdfName ?? "PDF"),
         txHash,
-        certId: generated.certId,
+        certId: trimmedCertId,
       });
     } catch (error) {
-      setIssueFeedback({ ok: false, message: getTransactionErrorMessage(error) });
+      setIssueFeedback({ ok: false, message: getTransactionErrorMessage(error, t) });
     } finally {
       setIsIssuing(false);
       setIssueStatusText(null);
@@ -453,39 +542,41 @@ export function AdminPage() {
 
     try {
       const content = await file.text();
-      const parsed = parseCertificatesCsv(content);
+      const parsed = parseCertificatesCsv(content, t);
       setCsvFileName(file.name);
       setCsvRows(parsed);
       if (parsed.length === 0) {
         setBatchFeedback({
           ok: false,
-          message: "File CSV không có dữ liệu hợp lệ. Cần các cột: certId, studentName, courseName, issueDate.",
+          message: t.admin.errCsvEmpty,
         });
       }
     } catch (error) {
       setCsvFileName(null);
       setCsvRows([]);
-      setBatchFeedback({ ok: false, message: getErrorMessage(error) });
+      setBatchFeedback({ ok: false, message: getErrorMessage(error, t.admin.txErrDefault) });
+    } finally {
+      event.target.value = "";
     }
   };
 
   const handleBatchIssue = async () => {
     setBatchFeedback(null);
     if (csvRows.length === 0) {
-      setBatchFeedback({ ok: false, message: "Vui lòng chọn file CSV trước." });
+      setBatchFeedback({ ok: false, message: t.admin.errSelectCsvFirst });
       return;
     }
     if (errorCsvRows.length > 0) {
       setBatchFeedback({
         ok: false,
-        message: `File CSV có ${errorCsvRows.length} dòng lỗi. Hãy sửa dữ liệu trước khi ký giao dịch.`,
+        message: t.admin.errCsvHasErrors(errorCsvRows.length),
       });
       return;
     }
     if (csvExceedsLimit) {
       setBatchFeedback({
         ok: false,
-        message: `Số lượng dòng (${validCsvRows.length}) vượt quá giới hạn tối đa ${MAX_BATCH_SIZE} văn bằng/lần.`,
+        message: t.admin.errCsvLimit(validCsvRows.length, MAX_BATCH_SIZE),
       });
       return;
     }
@@ -498,9 +589,7 @@ export function AdminPage() {
 
       for (let i = 0; i < validCsvRows.length; i++) {
         const row = validCsvRows[i];
-        setBatchProgress(
-          `Đang tạo PDF + QR & tính SHA-256 (${i + 1}/${validCsvRows.length}): ${row.certId}...`
-        );
+        setBatchProgress(t.admin.progressBatchPdf(i + 1, validCsvRows.length, row.certId));
         const generated = await generateCertificatePdf({
           certId: row.certId,
           studentName: row.studentName,
@@ -514,20 +603,18 @@ export function AdminPage() {
 
       setBatchGeneratedPdfs(generatedMap);
 
-      setBatchProgress(
-        `Đang gửi giao dịch batchIssueCertificates (${certIds.length} văn bằng) qua MetaMask...`
-      );
+      setBatchProgress(t.admin.progressBatchTx(certIds.length));
       const signer = await wallet.getSigner();
       await verifyTransactionNetwork(signer);
 
       const txHash = await batchIssueCertificates(signer, certIds, documentHashes);
       setBatchFeedback({
         ok: true,
-        message: `Đã cấp phát hàng loạt thành công ${certIds.length} văn bằng trong 1 giao dịch.`,
+        message: t.admin.msgBatchSuccess(certIds.length),
         txHash,
       });
     } catch (error) {
-      setBatchFeedback({ ok: false, message: getTransactionErrorMessage(error) });
+      setBatchFeedback({ ok: false, message: getTransactionErrorMessage(error, t) });
     } finally {
       setIsBatchIssuing(false);
       setBatchProgress(null);
@@ -545,7 +632,7 @@ export function AdminPage() {
   const handleRoleChange = async (action: "grant" | "revoke") => {
     setRoleFeedback(null);
     if (!isAddress(roleAddress)) {
-      setRoleFeedback({ ok: false, message: "Địa chỉ ví không hợp lệ." });
+      setRoleFeedback({ ok: false, message: t.admin.errInvalidAddress });
       return;
     }
 
@@ -560,10 +647,13 @@ export function AdminPage() {
       await wallet.refreshRoles();
       setRoleFeedback({
         ok: true,
-        message: `${action === "grant" ? "Đã cấp" : "Đã tước"} ISSUER_ROLE. Tx: ${shorten(txHash)}`,
+        message:
+          action === "grant"
+            ? t.admin.msgRoleGranted(shorten(txHash))
+            : t.admin.msgRoleRevoked(shorten(txHash)),
       });
     } catch (error) {
-      setRoleFeedback({ ok: false, message: getTransactionErrorMessage(error) });
+      setRoleFeedback({ ok: false, message: getTransactionErrorMessage(error, t) });
     } finally {
       setRoleAction(null);
     }
@@ -574,10 +664,10 @@ export function AdminPage() {
     setRevokeFeedback(null);
     const trimmedId = certId.trim();
     if (!trimmedId) {
-      setRevokeFeedback({ ok: false, message: "Nhập mã văn bằng cần thu hồi." });
+      setRevokeFeedback({ ok: false, message: t.admin.errEnterRevokeId });
       return;
     }
-    if (!window.confirm(`Bạn chắc chắn muốn thu hồi văn bằng ${trimmedId}? Thao tác này không thể hoàn tác.`)) {
+    if (!window.confirm(t.admin.confirmRevoke(trimmedId))) {
       return;
     }
 
@@ -588,10 +678,10 @@ export function AdminPage() {
       const txHash = await revokeCertificate(signer, trimmedId, reasonCode);
       setRevokeFeedback({
         ok: true,
-        message: `Đã thu hồi văn bằng. Tx: ${shorten(txHash)}`,
+        message: t.admin.msgRevokeSuccess(shorten(txHash)),
       });
     } catch (error) {
-      setRevokeFeedback({ ok: false, message: getTransactionErrorMessage(error) });
+      setRevokeFeedback({ ok: false, message: getTransactionErrorMessage(error, t) });
     } finally {
       setIsRevoking(false);
     }
@@ -602,7 +692,7 @@ export function AdminPage() {
     const trimmedId = replacesCertId.trim();
     setReissueResult(null);
     if (!trimmedId) {
-      setReissueResult({ kind: "error", message: "Nhập mã văn bằng cũ cần kiểm tra." });
+      setReissueResult({ kind: "error", message: t.admin.errEnterReissueId });
       return;
     }
 
@@ -617,60 +707,98 @@ export function AdminPage() {
         setReissueResult({ kind: "revoked", certId: certificate.certId });
       }
     } catch (error) {
-      setReissueResult({ kind: "error", message: getErrorMessage(error) });
+      setReissueResult({
+        kind: "error",
+        message: formatFriendlyRpcError(error, t, t.admin.txErrDefault),
+      });
     } finally {
       setIsCheckingReissue(false);
     }
   };
 
   const roleBadge =
-    wallet.chainId !== null && wallet.chainId !== EXPECTED_CHAIN_ID
-      ? <span className="badge text-bg-warning">Sai mạng - chưa kiểm tra quyền</span>
-      : wallet.isCheckingRoles
-        ? <span className="badge text-bg-secondary">Đang kiểm tra quyền</span>
-        : wallet.isAdmin && wallet.isIssuer
-      ? <>
-          <span className="badge text-bg-success me-1">Admin</span>
-          <span className="badge text-bg-info">Issuer</span>
-        </>
-        : wallet.isAdmin
-          ? <span className="badge text-bg-primary">Admin</span>
-          : wallet.isIssuer
-            ? <span className="badge text-bg-info">Issuer</span>
-            : <span className="badge text-bg-secondary">Không có quyền</span>;
+    wallet.chainId !== null && wallet.chainId !== EXPECTED_CHAIN_ID ? (
+      <span className="badge text-bg-warning">{t.admin.roleWrongNetwork}</span>
+    ) : wallet.isCheckingRoles ? (
+      <span className="badge text-bg-secondary">{t.admin.roleChecking}</span>
+    ) : wallet.isAdmin && wallet.isIssuer ? (
+      <>
+        <span className="badge text-bg-success me-1">{t.admin.roleAdmin}</span>
+        <span className="badge text-bg-info">{t.admin.roleIssuer}</span>
+      </>
+    ) : wallet.isAdmin ? (
+      <span className="badge text-bg-primary">{t.admin.roleAdmin}</span>
+    ) : wallet.isIssuer ? (
+      <span className="badge text-bg-info">{t.admin.roleIssuer}</span>
+    ) : (
+      <span className="badge text-bg-secondary">{t.admin.roleNone}</span>
+    );
 
   return (
     <div className="py-4">
-      <h2 className="mb-3">Admin Portal</h2>
-      <p className="text-muted">
-        Kết nối ví được kiểm tra quyền trực tiếp từ smart contract; contract vẫn xác thực quyền khi gửi giao dịch.
-      </p>
+      <h2 className="mb-3">{t.admin.title}</h2>
+      <p className="text-muted">{t.admin.subtitle}</p>
 
       <div className="row g-4 mt-1">
         <div className="col-lg-6">
           <div className="card h-100">
-            <div className="card-header fw-semibold">Wallet Status</div>
+            <div className="card-header fw-semibold">{t.admin.walletStatusHeader}</div>
             <div className="card-body">
               <p className="mb-2">
-                <strong>Connected Wallet:</strong>{" "}
-                {wallet.address ? <code title={wallet.address}>{shorten(wallet.address)}</code> : "Not connected"}
+                <strong>{t.admin.connectedWallet}</strong>{" "}
+                {wallet.address ? (
+                  <code title={wallet.address}>{shorten(wallet.address)}</code>
+                ) : (
+                  t.admin.notConnected
+                )}
               </p>
               <p className="mb-3">
-                <strong>Chain ID:</strong> {wallet.chainId ?? "—"}
-                <span className="ms-3"><strong>Vai trò:</strong> {roleBadge}</span>
+                <strong>{t.admin.chainIdLabel}</strong>{" "}
+                {wallet.chainId !== null
+                  ? `${wallet.chainId} (${getNetworkName(wallet.chainId)})`
+                  : "—"}
+                <span className="ms-3">
+                  <strong>{t.admin.roleLabel}</strong> {roleBadge}
+                </span>
               </p>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => void wallet.connect()}
-                disabled={!wallet.isMetaMaskInstalled || wallet.isConnecting}
-              >
-                {wallet.isConnecting
-                  ? "Đang kết nối..."
-                  : wallet.isMetaMaskInstalled
-                    ? "Connect MetaMask"
-                    : "Cần cài MetaMask"}
-              </button>
+              <div className="d-flex flex-wrap gap-2">
+                {!wallet.address ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void wallet.connect()}
+                    disabled={!wallet.isMetaMaskInstalled || wallet.isConnecting}
+                  >
+                    {wallet.isConnecting
+                      ? t.nav.connecting
+                      : wallet.isMetaMaskInstalled
+                        ? t.admin.connectMetaMask
+                        : t.admin.needMetaMask}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-outline-secondary btn-sm"
+                    onClick={() => void wallet.refreshRoles()}
+                    disabled={wallet.isCheckingRoles}
+                  >
+                    {wallet.isCheckingRoles ? t.admin.checkingRoles : t.admin.refreshRoles}
+                  </button>
+                )}
+
+                {wallet.isWrongNetwork && (
+                  <button
+                    type="button"
+                    className="btn btn-warning btn-sm fw-semibold"
+                    onClick={() => void wallet.switchToExpectedNetwork()}
+                    disabled={wallet.isSwitchingNetwork}
+                  >
+                    {wallet.isSwitchingNetwork
+                      ? t.nav.switching
+                      : t.nav.switchTo(getNetworkName(EXPECTED_CHAIN_ID))}
+                  </button>
+                )}
+              </div>
               {wallet.error && <p className="text-danger small mt-3 mb-0">{wallet.error}</p>}
             </div>
           </div>
@@ -678,70 +806,135 @@ export function AdminPage() {
 
         <div className="col-lg-6">
           <div className="card h-100">
-            <div className="card-header fw-semibold">Issue Single Certificate (PDF + QR + SHA-256)</div>
+            <div className="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+              <span className="fw-semibold">{t.admin.singleHeader}</span>
+              <div className="btn-group btn-group-sm" role="group" aria-label="Single issuance mode">
+                <button
+                  type="button"
+                  className={`btn ${singleIssueMode === "generate" ? "btn-primary" : "btn-outline-primary"}`}
+                  onClick={() => {
+                    setSingleIssueMode("generate");
+                    setIssueFeedback(null);
+                  }}
+                  disabled={isIssuing}
+                >
+                  {t.admin.modeGenerate}
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${singleIssueMode === "upload" ? "btn-primary" : "btn-outline-primary"}`}
+                  onClick={() => {
+                    setSingleIssueMode("upload");
+                    setIssueFeedback(null);
+                  }}
+                  disabled={isIssuing}
+                >
+                  {t.admin.modeUpload}
+                </button>
+              </div>
+            </div>
             <div className="card-body">
               <form onSubmit={(event) => void handleIssueSingle(event)}>
                 <div className="row g-2 mb-3">
-                  <div className="col-sm-7">
-                    <label htmlFor="issue-cert-id" className="form-label">Certificate ID</label>
+                  <div className={singleIssueMode === "generate" ? "col-sm-7" : "col-12"}>
+                    <label htmlFor="issue-cert-id" className="form-label">
+                      {t.admin.certIdLabel}
+                    </label>
                     <input
                       id="issue-cert-id"
                       type="text"
                       className="form-control"
-                      placeholder="e.g. CERT-2026-001"
+                      placeholder={t.admin.certIdPlaceholder}
                       value={issueCertId}
                       onChange={(event) => setIssueCertId(event.target.value)}
                       disabled={isIssuing}
                       required
                     />
                   </div>
-                  <div className="col-sm-5">
-                    <label htmlFor="issue-date" className="form-label">Ngày cấp</label>
+                  {singleIssueMode === "generate" && (
+                    <div className="col-sm-5">
+                      <label htmlFor="issue-date" className="form-label">
+                        {t.admin.issueDateLabel}
+                      </label>
+                      <input
+                        id="issue-date"
+                        type="date"
+                        className="form-control"
+                        value={issueDate}
+                        onChange={(event) => setIssueDate(event.target.value)}
+                        disabled={isIssuing}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {singleIssueMode === "generate" ? (
+                  <>
+                    <div className="mb-3">
+                      <label htmlFor="issue-student-name" className="form-label">
+                        {t.admin.studentNameLabel}
+                      </label>
+                      <input
+                        id="issue-student-name"
+                        type="text"
+                        className="form-control"
+                        placeholder={t.admin.studentNamePlaceholder}
+                        value={issueStudentName}
+                        onChange={(event) => setIssueStudentName(event.target.value)}
+                        disabled={isIssuing}
+                        required
+                      />
+                    </div>
+                    <div className="mb-3">
+                      <label htmlFor="issue-course-name" className="form-label">
+                        {t.admin.courseNameLabel}
+                      </label>
+                      <input
+                        id="issue-course-name"
+                        type="text"
+                        className="form-control"
+                        placeholder={t.admin.courseNamePlaceholder}
+                        value={issueCourseName}
+                        onChange={(event) => setIssueCourseName(event.target.value)}
+                        disabled={isIssuing}
+                        required
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="mb-3">
+                    <label htmlFor="existing-pdf-upload" className="form-label">
+                      {t.admin.uploadPdfLabel}
+                    </label>
                     <input
-                      id="issue-date"
-                      type="date"
+                      id="existing-pdf-upload"
+                      type="file"
+                      accept=".pdf,application/pdf"
                       className="form-control"
-                      value={issueDate}
-                      onChange={(event) => setIssueDate(event.target.value)}
+                      onChange={(event) => void handleExistingPdfChange(event)}
                       disabled={isIssuing}
                     />
+                    {uploadedPdfName && uploadedPdfHash && (
+                      <div className="border rounded p-2 bg-light mt-2 small">
+                        <strong>SHA-256 ({uploadedPdfName}):</strong>
+                        <div className="text-break mt-1">
+                          <code>{uploadedPdfHash}</code>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </div>
-                <div className="mb-3">
-                  <label htmlFor="issue-student-name" className="form-label">Tên sinh viên</label>
-                  <input
-                    id="issue-student-name"
-                    type="text"
-                    className="form-control"
-                    placeholder="Nguyễn Văn A"
-                    value={issueStudentName}
-                    onChange={(event) => setIssueStudentName(event.target.value)}
-                    disabled={isIssuing}
-                    required
-                  />
-                </div>
-                <div className="mb-3">
-                  <label htmlFor="issue-course-name" className="form-label">Khóa học / Chương trình</label>
-                  <input
-                    id="issue-course-name"
-                    type="text"
-                    className="form-control"
-                    placeholder="Blockchain Engineering"
-                    value={issueCourseName}
-                    onChange={(event) => setIssueCourseName(event.target.value)}
-                    disabled={isIssuing}
-                    required
-                  />
-                </div>
+                )}
+
                 <div className="mb-3">
                   <label htmlFor="issue-replaces-id" className="form-label">
-                    Replaces Certificate ID <span className="text-muted small">(tùy chọn, dùng khi cấp lại)</span>
+                    {t.admin.replacesLabel}{" "}
+                    <span className="text-muted small">{t.admin.replacesHint}</span>
                   </label>
                   <input
                     id="issue-replaces-id"
                     type="text"
                     className="form-control"
-                    placeholder="Để trống nếu cấp mới"
+                    placeholder={t.admin.replacesPlaceholder}
                     value={issueReplacesId}
                     onChange={(event) => setIssueReplacesId(event.target.value)}
                     disabled={isIssuing}
@@ -751,18 +944,28 @@ export function AdminPage() {
                   <button
                     type="submit"
                     className="btn btn-success"
-                    disabled={!canIssue || isIssuing}
+                    disabled={
+                      !canIssue ||
+                      isIssuing ||
+                      (singleIssueMode === "upload" && !uploadedPdfHash)
+                    }
                   >
-                    {isIssuing ? "Đang xử lý..." : "Tạo PDF + QR & Ký MetaMask"}
+                    {isIssuing
+                      ? t.admin.processing
+                      : singleIssueMode === "generate"
+                        ? t.admin.submitGenerateBtn
+                        : t.admin.submitUploadBtn}
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-outline-secondary"
-                    disabled={isIssuing}
-                    onClick={() => void handlePreviewSinglePdf()}
-                  >
-                    Tải PDF mẫu
-                  </button>
+                  {singleIssueMode === "generate" && (
+                    <button
+                      type="button"
+                      className="btn btn-outline-secondary"
+                      disabled={isIssuing}
+                      onClick={() => void handlePreviewSinglePdf()}
+                    >
+                      {t.admin.previewPdfBtn}
+                    </button>
+                  )}
                 </div>
               </form>
 
@@ -771,9 +974,7 @@ export function AdminPage() {
               )}
 
               {!canIssue && (
-                <p className="text-muted small mt-3 mb-0">
-                  Cần kết nối ví có quyền <code>ISSUER_ROLE</code> để ký phát hành lên blockchain.
-                </p>
+                <p className="text-muted small mt-3 mb-0">{t.admin.needIssuerNote}</p>
               )}
 
               {generatedSinglePdf && (
@@ -785,7 +986,7 @@ export function AdminPage() {
                       className="btn btn-sm btn-outline-primary"
                       onClick={() => downloadCertificatePdf(generatedSinglePdf)}
                     >
-                      Tải lại PDF
+                      {t.admin.redownloadPdfBtn}
                     </button>
                   </div>
                   <div className="text-break mt-1">
@@ -795,7 +996,9 @@ export function AdminPage() {
               )}
 
               {issueFeedback && (
-                <div className={`alert ${issueFeedback.ok ? "alert-success" : "alert-danger"} mt-3 mb-0`}>
+                <div
+                  className={`alert ${issueFeedback.ok ? "alert-success" : "alert-danger"} mt-3 mb-0`}
+                >
                   <div>{issueFeedback.message}</div>
                   {issueFeedback.txHash && (
                     <div className="small mt-1">
@@ -804,7 +1007,7 @@ export function AdminPage() {
                         <>
                           {" · "}
                           <Link to={`/verify/${encodeURIComponent(issueFeedback.certId)}`}>
-                            Mở trang xác thực
+                            {t.admin.openVerifyPage}
                           </Link>
                         </>
                       )}
@@ -819,26 +1022,25 @@ export function AdminPage() {
         <div className="col-12">
           <div className="card">
             <div className="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
-              <span className="fw-semibold">Batch Issue Certificates (CSV Upload)</span>
+              <span className="fw-semibold">{t.admin.batchHeader}</span>
               <button
                 type="button"
                 className="btn btn-sm btn-outline-secondary"
                 onClick={downloadSampleCsv}
               >
-                Tải file CSV mẫu
+                {t.admin.downloadSampleCsv}
               </button>
             </div>
             <div className="card-body">
               <p className="text-muted small mb-3">
-                Định dạng CSV: <code>certId,studentName,courseName,issueDate</code> (cột <code>issueDate</code> tùy chọn,
-                tối đa {MAX_BATCH_SIZE} văn bằng mỗi giao dịch). Hệ thống sẽ tạo PDF + QR và tính SHA-256 cho từng dòng
-                trước khi gọi <code>batchIssueCertificates</code>.
+                {t.admin.batchDescBefore} <code>certId,studentName,courseName,issueDate</code>{" "}
+                {t.admin.batchDescMid} {MAX_BATCH_SIZE} {t.admin.batchDescAfter}
               </p>
 
               <div className="row g-3 align-items-end mb-3">
                 <div className="col-md-6">
                   <label htmlFor="csv-upload-input" className="form-label fw-semibold">
-                    Chọn file CSV danh sách sinh viên
+                    {t.admin.csvUploadLabel}
                   </label>
                   <input
                     id="csv-upload-input"
@@ -863,8 +1065,8 @@ export function AdminPage() {
                     onClick={() => void handleBatchIssue()}
                   >
                     {isBatchIssuing
-                      ? "Đang cấp phát hàng loạt..."
-                      : `Tạo PDF & Ký batchIssueCertificates (${validCsvRows.length})`}
+                      ? t.admin.batchIssuingBtn
+                      : t.admin.batchSubmitBtn(validCsvRows.length)}
                   </button>
                   {generatedBatchList.length > 0 && (
                     <button
@@ -873,7 +1075,7 @@ export function AdminPage() {
                       onClick={handleDownloadAllBatchPdfs}
                       disabled={isBatchIssuing}
                     >
-                      Tải tất cả PDF ({generatedBatchList.length})
+                      {t.admin.downloadAllPdfs(generatedBatchList.length)}
                     </button>
                   )}
                 </div>
@@ -882,16 +1084,20 @@ export function AdminPage() {
               {csvFileName && (
                 <div className="d-flex flex-wrap align-items-center gap-2 mb-3 small">
                   <span>
-                    File: <strong>{csvFileName}</strong>
+                    {t.admin.csvFileLabel} <strong>{csvFileName}</strong>
                   </span>
-                  <span className="badge text-bg-secondary">Tổng: {csvRows.length}</span>
-                  <span className="badge text-bg-success">Hợp lệ: {validCsvRows.length}</span>
+                  <span className="badge text-bg-secondary">{t.admin.csvTotal(csvRows.length)}</span>
+                  <span className="badge text-bg-success">
+                    {t.admin.csvValid(validCsvRows.length)}
+                  </span>
                   {errorCsvRows.length > 0 && (
-                    <span className="badge text-bg-danger">Lỗi: {errorCsvRows.length}</span>
+                    <span className="badge text-bg-danger">
+                      {t.admin.csvError(errorCsvRows.length)}
+                    </span>
                   )}
                   {csvExceedsLimit && (
                     <span className="badge text-bg-warning">
-                      Vượt giới hạn {MAX_BATCH_SIZE} dòng
+                      {t.admin.csvExceeds(MAX_BATCH_SIZE)}
                     </span>
                   )}
                 </div>
@@ -902,7 +1108,9 @@ export function AdminPage() {
               )}
 
               {batchFeedback && (
-                <div className={`alert ${batchFeedback.ok ? "alert-success" : "alert-danger"} mb-3`}>
+                <div
+                  className={`alert ${batchFeedback.ok ? "alert-success" : "alert-danger"} mb-3`}
+                >
                   <div>{batchFeedback.message}</div>
                   {batchFeedback.txHash && (
                     <div className="small mt-1">
@@ -917,20 +1125,23 @@ export function AdminPage() {
                   <table className="table table-sm table-bordered align-middle mb-0">
                     <thead className="table-light">
                       <tr>
-                        <th>Dòng</th>
-                        <th>Certificate ID</th>
-                        <th>Tên sinh viên</th>
-                        <th>Khóa học</th>
-                        <th>Ngày cấp</th>
-                        <th>Trạng thái</th>
-                        <th>PDF / SHA-256</th>
+                        <th>{t.admin.csvColRow}</th>
+                        <th>{t.admin.csvColCertId}</th>
+                        <th>{t.admin.csvColStudent}</th>
+                        <th>{t.admin.csvColCourse}</th>
+                        <th>{t.admin.csvColDate}</th>
+                        <th>{t.admin.csvColStatus}</th>
+                        <th>{t.admin.csvColHash}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {csvRows.map((row) => {
                         const generated = row.certId ? batchGeneratedPdfs[row.certId] : undefined;
                         return (
-                          <tr key={`${row.lineNumber}-${row.certId}`} className={row.error ? "table-danger" : undefined}>
+                          <tr
+                            key={`${row.lineNumber}-${row.certId}`}
+                            className={row.error ? "table-danger" : undefined}
+                          >
                             <td>{row.lineNumber}</td>
                             <td>
                               <code>{row.certId || "—"}</code>
@@ -942,9 +1153,13 @@ export function AdminPage() {
                               {row.error ? (
                                 <span className="text-danger small fw-semibold">{row.error}</span>
                               ) : generated ? (
-                                <span className="badge text-bg-success">Đã tạo PDF</span>
+                                <span className="badge text-bg-success">
+                                  {t.admin.csvStatusPdfReady}
+                                </span>
                               ) : (
-                                <span className="badge text-bg-secondary">Sẵn sàng</span>
+                                <span className="badge text-bg-secondary">
+                                  {t.admin.csvStatusReady}
+                                </span>
                               )}
                             </td>
                             <td>
@@ -978,13 +1193,17 @@ export function AdminPage() {
 
         <div className="col-lg-6">
           <div className="card h-100">
-            <div className="card-header fw-semibold">Role Management</div>
+            <div className="card-header fw-semibold">{t.admin.roleHeader}</div>
             <div className="card-body">
-              <form onSubmit={(event) => {
-                event.preventDefault();
-                void handleRoleChange("grant");
-              }}>
-                <label htmlFor="issuer-account" className="form-label">Địa chỉ ví</label>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void handleRoleChange("grant");
+                }}
+              >
+                <label htmlFor="issuer-account" className="form-label">
+                  {t.admin.walletAddressLabel}
+                </label>
                 <input
                   id="issuer-account"
                   className="form-control mb-3"
@@ -998,7 +1217,7 @@ export function AdminPage() {
                     type="submit"
                     disabled={!canManageRoles || roleAction !== null}
                   >
-                    {roleAction === "grant" ? "Đang cấp..." : "Grant ISSUER_ROLE"}
+                    {roleAction === "grant" ? t.admin.grantingBtn : t.admin.grantIssuerBtn}
                   </button>
                   <button
                     className="btn btn-outline-danger"
@@ -1006,15 +1225,17 @@ export function AdminPage() {
                     disabled={!canManageRoles || roleAction !== null}
                     onClick={() => void handleRoleChange("revoke")}
                   >
-                    {roleAction === "revoke" ? "Đang tước..." : "Revoke ISSUER_ROLE"}
+                    {roleAction === "revoke" ? t.admin.revokingRoleBtn : t.admin.revokeIssuerBtn}
                   </button>
                 </div>
               </form>
               {!canManageRoles && (
-                <p className="text-muted small mt-3 mb-0">Chỉ ví có quyền Admin mới quản lý Issuer.</p>
+                <p className="text-muted small mt-3 mb-0">{t.admin.needAdminNote}</p>
               )}
               {roleFeedback && (
-                <div className={`alert ${roleFeedback.ok ? "alert-success" : "alert-danger"} mt-3 mb-0`}>
+                <div
+                  className={`alert ${roleFeedback.ok ? "alert-success" : "alert-danger"} mt-3 mb-0`}
+                >
                   {roleFeedback.message}
                 </div>
               )}
@@ -1024,37 +1245,49 @@ export function AdminPage() {
 
         <div className="col-lg-6">
           <div className="card h-100">
-            <div className="card-header fw-semibold">Revoke Certificate</div>
+            <div className="card-header fw-semibold">{t.admin.revokeHeader}</div>
             <div className="card-body">
               <form onSubmit={(event) => void handleRevoke(event)}>
-                <label htmlFor="revoke-cert-id" className="form-label">Certificate ID</label>
+                <label htmlFor="revoke-cert-id" className="form-label">
+                  {t.admin.certIdLabel}
+                </label>
                 <input
                   id="revoke-cert-id"
                   className="form-control mb-3"
                   value={certId}
                   onChange={(event) => setCertId(event.target.value)}
-                  placeholder="e.g. CERT-2026-001"
+                  placeholder={t.admin.certIdPlaceholder}
                 />
-                <label htmlFor="revoke-reason" className="form-label">Lý do thu hồi</label>
+                <label htmlFor="revoke-reason" className="form-label">
+                  {t.admin.revokeReasonLabel}
+                </label>
                 <select
                   id="revoke-reason"
                   className="form-select mb-3"
                   value={reasonCode}
                   onChange={(event) => setReasonCode(Number(event.target.value))}
                 >
-                  {Object.entries(REVOKE_REASON_LABELS).map(([code, label]) => (
-                    <option key={code} value={code}>{code}: {label}</option>
+                  {REVOKE_REASON_CODES.map((code) => (
+                    <option key={code} value={code}>
+                      {code}: {t.revokeReasons[code]}
+                    </option>
                   ))}
                 </select>
-                <button className="btn btn-danger" type="submit" disabled={!canRevoke || isRevoking}>
-                  {isRevoking ? "Đang gửi giao dịch..." : "Thu hồi văn bằng"}
+                <button
+                  className="btn btn-danger"
+                  type="submit"
+                  disabled={!canRevoke || isRevoking}
+                >
+                  {isRevoking ? t.admin.sendingTx : t.admin.revokeBtn}
                 </button>
               </form>
               {!canRevoke && (
-                <p className="text-muted small mt-3 mb-0">Cần kết nối ví Admin hoặc Issuer để thu hồi.</p>
+                <p className="text-muted small mt-3 mb-0">{t.admin.needAdminOrIssuerNote}</p>
               )}
               {revokeFeedback && (
-                <div className={`alert ${revokeFeedback.ok ? "alert-success" : "alert-danger"} mt-3 mb-0`}>
+                <div
+                  className={`alert ${revokeFeedback.ok ? "alert-success" : "alert-danger"} mt-3 mb-0`}
+                >
                   {revokeFeedback.message}
                 </div>
               )}
@@ -1064,43 +1297,46 @@ export function AdminPage() {
 
         <div className="col-lg-6">
           <div className="card h-100">
-            <div className="card-header fw-semibold">Reissue Check</div>
+            <div className="card-header fw-semibold">{t.admin.reissueHeader}</div>
             <div className="card-body">
               <form onSubmit={(event) => void handleReissueCheck(event)}>
-                <label htmlFor="replaces-cert-id" className="form-label">Replaces Certificate ID</label>
+                <label htmlFor="replaces-cert-id" className="form-label">
+                  {t.admin.reissueInputLabel}
+                </label>
                 <div className="input-group">
                   <input
                     id="replaces-cert-id"
                     className="form-control"
                     value={replacesCertId}
                     onChange={(event) => setReplacesCertId(event.target.value)}
-                    placeholder="Mã văn bằng cũ"
+                    placeholder={t.admin.reissuePlaceholder}
                   />
-                  <button className="btn btn-outline-primary" type="submit" disabled={isCheckingReissue}>
-                    {isCheckingReissue ? "Đang kiểm tra..." : "Kiểm tra"}
+                  <button
+                    className="btn btn-outline-primary"
+                    type="submit"
+                    disabled={isCheckingReissue}
+                  >
+                    {isCheckingReissue ? t.admin.checkingBtn : t.admin.checkBtn}
                   </button>
                 </div>
               </form>
               {reissueResult?.kind === "not_found" && (
-                <p className="text-danger mt-3 mb-0">Không tìm thấy văn bằng này.</p>
+                <p className="text-danger mt-3 mb-0">{t.admin.reissueNotFound}</p>
               )}
               {reissueResult?.kind === "active" && (
-                <p className="text-warning-emphasis mt-3 mb-0">
-                  Văn bằng tồn tại nhưng chưa thu hồi; chưa đủ điều kiện cấp lại.
-                </p>
+                <p className="text-warning-emphasis mt-3 mb-0">{t.admin.reissueActive}</p>
               )}
               {reissueResult?.kind === "revoked" && (
                 <div className="alert alert-success mt-3 mb-0">
                   <div>
-                    Văn bằng đã thu hồi, đủ điều kiện cấp lại. Mã cần điền vào luồng cấp phát Member 1:{" "}
-                    <code>{reissueResult.certId}</code>
+                    {t.admin.reissueRevokedMsg} <code>{reissueResult.certId}</code>
                   </div>
                   <button
                     type="button"
                     className="btn btn-sm btn-outline-success mt-2"
                     onClick={() => setIssueReplacesId(reissueResult.certId)}
                   >
-                    Điền vào form Cấp lại
+                    {t.admin.fillReissueBtn}
                   </button>
                 </div>
               )}
