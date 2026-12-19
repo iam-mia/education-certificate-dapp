@@ -23,21 +23,27 @@ export const DEFAULT_RPC_URL =
   import.meta.env.VITE_RPC_URL ?? "http://127.0.0.1:8545";
 export const EXPECTED_CHAIN_ID = Number(import.meta.env.VITE_CHAIN_ID ?? "31337");
 
+export const MAX_BATCH_SIZE = 100;
+
 /**
- * Human-readable ABI for EducationCertificate.
+ * Human-readable ABI for EducationCertificate (synced with compiled Hardhat artifact).
  */
 export const CONTRACT_ABI: InterfaceAbi = [
   "function ISSUER_ROLE() view returns (bytes32)",
   "function DEFAULT_ADMIN_ROLE() view returns (bytes32)",
+  "function MAX_BATCH_SIZE() view returns (uint256)",
   "function hasRole(bytes32 role, address account) view returns (bool)",
   "function grantRole(bytes32 role, address account)",
   "function revokeRole(bytes32 role, address account)",
   "function totalIssued() view returns (uint256)",
   "function totalRevoked() view returns (uint256)",
   "function getStats() view returns (uint256 issued, uint256 revoked, uint256 active)",
+  "function issueCertificate(string certId, bytes32 documentHash, string replacesCertId)",
+  "function batchIssueCertificates(string[] certIds, bytes32[] documentHashes)",
   "function getCertificate(string certId) view returns (tuple(string certId, bytes32 documentHash, address issuer, uint64 issuedAt, bool isRevoked, uint8 revokeReasonCode, string replacesCertId, bool exists))",
   "function verifyCertificate(string certId, bytes32 candidateHash) view returns (uint8)",
   "function revokeCertificate(string certId, uint8 reasonCode)",
+  "error AccessControlUnauthorizedAccount(address account, bytes32 neededRole)",
   "event CertificateIssued(string indexed certIdHash, string certId, bytes32 indexed documentHash, address indexed issuer, uint64 issuedAt, string replacesCertId)",
   "event CertificateRevoked(string indexed certIdHash, string certId, uint8 reasonCode, address indexed revokedBy, uint64 revokedAt)",
 ];
@@ -187,16 +193,69 @@ export async function getWalletRoles(
   return { isAdmin, isIssuer };
 }
 
+const BYTES32_HEX_PATTERN = /^0x[0-9a-fA-F]{64}$/;
+
 /**
- * TODO (Member 1 - Bách): Issue a new certificate (requires issuer signer).
+ * Issues a single certificate on-chain (requires ISSUER_ROLE signer).
  */
 export async function issueCertificate(
-  _signer: Signer,
-  _certId: string,
-  _documentHash: string,
-  _replacesCertId = ""
+  signer: Signer,
+  certId: string,
+  documentHash: string,
+  replacesCertId = ""
 ): Promise<string> {
-  throw new Error("Not implemented yet. See docs/TEAM_TASKS.md (Member 1).");
+  const trimmedId = certId.trim();
+  const trimmedReplaces = replacesCertId.trim();
+
+  if (!trimmedId) {
+    throw new Error("Certificate ID cannot be empty.");
+  }
+  if (!BYTES32_HEX_PATTERN.test(documentHash) || documentHash === ZeroHash) {
+    throw new Error("Document hash must be a valid non-zero 32-byte SHA-256 hex string.");
+  }
+
+  const contract = getCertificateContract(signer);
+  const transaction = await contract.issueCertificate(
+    trimmedId,
+    documentHash,
+    trimmedReplaces
+  );
+  await transaction.wait();
+  return transaction.hash;
+}
+
+/**
+ * Issues multiple certificates in a single on-chain transaction (requires ISSUER_ROLE signer).
+ */
+export async function batchIssueCertificates(
+  signer: Signer,
+  certIds: string[],
+  documentHashes: string[]
+): Promise<string> {
+  if (certIds.length === 0) {
+    throw new Error("Batch cannot be empty.");
+  }
+  if (certIds.length !== documentHashes.length) {
+    throw new Error("Certificate IDs and document hashes arrays must have equal length.");
+  }
+  if (certIds.length > MAX_BATCH_SIZE) {
+    throw new Error(`Batch exceeds maximum allowed size (${MAX_BATCH_SIZE}).`);
+  }
+
+  const normalizedIds = certIds.map((id) => id.trim());
+  for (let i = 0; i < normalizedIds.length; i++) {
+    if (!normalizedIds[i]) {
+      throw new Error(`Certificate ID at index ${i} cannot be empty.`);
+    }
+    if (!BYTES32_HEX_PATTERN.test(documentHashes[i]) || documentHashes[i] === ZeroHash) {
+      throw new Error(`Document hash at index ${i} must be a valid non-zero bytes32 hex.`);
+    }
+  }
+
+  const contract = getCertificateContract(signer);
+  const transaction = await contract.batchIssueCertificates(normalizedIds, documentHashes);
+  await transaction.wait();
+  return transaction.hash;
 }
 
 export async function revokeCertificate(
