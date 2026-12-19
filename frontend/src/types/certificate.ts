@@ -42,3 +42,17 @@ export interface PaginatedCertificateHistory {
   totalItems: number;
   totalPages: number;
 }
+
+export interface CertificateSummary {
+  certId: string;
+  status: "active" | "revoked";
+  issuer: string;
+  issuedAt?: number;
+  revokedAt?: number;
+  revokedBy?: string;
+  reasonCode?: number;
+  replacesCertId?: string;
+  latestBlockNumber: number;
+  latestLogIndex: number;
+  latestTransactionHash: string;
+}

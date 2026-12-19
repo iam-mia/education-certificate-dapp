@@ -10,6 +10,7 @@ import type {
   Certificate,
   CertificateEventLog,
   CertificateStats,
+  CertificateSummary,
   PaginatedCertificateHistory,
   VerificationStatus,
 } from "../types/certificate";
@@ -315,19 +316,17 @@ const DEFAULT_START_BLOCK = (() => {
 })();
 
 /**
- * Queries CertificateIssued and CertificateRevoked event logs via Ethers.js queryFilter,
- * sorts them newest-first, and returns a paginated result.
+ * Queries all CertificateIssued and CertificateRevoked event logs and sorts them newest-first.
  */
-export async function getCertificateHistory(
+export async function queryAllCertificateEvents(
   provider?: Provider,
-  options: CertificateHistoryQueryOptions = {}
-): Promise<PaginatedCertificateHistory> {
+  options: Pick<CertificateHistoryQueryOptions, "fromBlock" | "toBlock"> = {}
+): Promise<CertificateEventLog[]> {
   const activeProvider = provider ?? getReadProvider();
   const contract = getCertificateContract(activeProvider);
 
   const fromBlock = options.fromBlock ?? DEFAULT_START_BLOCK;
   const toBlock = options.toBlock ?? "latest";
-  const pageSize = Math.max(1, options.pageSize ?? 10);
 
   const [issuedLogs, revokedLogs] = await Promise.all([
     contract.queryFilter(contract.filters.CertificateIssued(), fromBlock, toBlock),
@@ -370,6 +369,76 @@ export async function getCertificateHistory(
       return b.blockNumber - a.blockNumber;
     }
     return (b.logIndex ?? 0) - (a.logIndex ?? 0);
+  });
+
+  return events;
+}
+
+/**
+ * Aggregates raw certificate events into 1 current-status summary row per certId.
+ */
+export function buildCertificateSummaries(
+  events: CertificateEventLog[]
+): CertificateSummary[] {
+  const byCertId = new Map<string, CertificateSummary>();
+
+  // Process oldest-first so revocation cleanly overrides issued state
+  const chronological = [...events].reverse();
+  for (const event of chronological) {
+    const existing = byCertId.get(event.certId);
+    const logIndex = event.logIndex ?? 0;
+
+    if (event.eventName === "CertificateIssued") {
+      byCertId.set(event.certId, {
+        certId: event.certId,
+        status: existing?.status ?? "active",
+        issuer: event.actor ?? existing?.issuer ?? "",
+        issuedAt: event.timestamp ?? existing?.issuedAt,
+        revokedAt: existing?.revokedAt,
+        revokedBy: existing?.revokedBy,
+        reasonCode: existing?.reasonCode,
+        replacesCertId: event.replacesCertId || existing?.replacesCertId,
+        latestBlockNumber: event.blockNumber,
+        latestLogIndex: logIndex,
+        latestTransactionHash: event.transactionHash,
+      });
+    } else {
+      byCertId.set(event.certId, {
+        certId: event.certId,
+        status: "revoked",
+        issuer: existing?.issuer ?? event.actor ?? "",
+        issuedAt: existing?.issuedAt,
+        revokedAt: event.timestamp,
+        revokedBy: event.actor,
+        reasonCode: event.reasonCode,
+        replacesCertId: existing?.replacesCertId,
+        latestBlockNumber: event.blockNumber,
+        latestLogIndex: logIndex,
+        latestTransactionHash: event.transactionHash,
+      });
+    }
+  }
+
+  return Array.from(byCertId.values()).sort((a, b) => {
+    if (b.latestBlockNumber !== a.latestBlockNumber) {
+      return b.latestBlockNumber - a.latestBlockNumber;
+    }
+    return b.latestLogIndex - a.latestLogIndex;
+  });
+}
+
+/**
+ * Queries CertificateIssued and CertificateRevoked event logs via Ethers.js queryFilter,
+ * sorts them newest-first, and returns a paginated result.
+ */
+export async function getCertificateHistory(
+  provider?: Provider,
+  options: CertificateHistoryQueryOptions = {}
+): Promise<PaginatedCertificateHistory> {
+  const pageSize = Math.max(1, options.pageSize ?? 10);
+  const events = await queryAllCertificateEvents(provider, {
+    fromBlock: options.fromBlock,
+    toBlock: options.toBlock,
   });
 
   const totalItems = events.length;
